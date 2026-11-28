@@ -703,4 +703,54 @@ describe('NEXIS Full-Stack API', () => {
     const geminiCfg = await fetch(`${baseUrl}/api/gemini/config`, { method: 'POST' });
     assert.equal(geminiCfg.status, 404);
   });
+
+  it('supports Instagram-style Edit Profile fields (username, pronouns, category, gender, links, suggestions)', async () => {
+    const reg = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: `ig_edit_${Date.now()}`,
+        displayName: 'IG Edit User',
+        email: `ig_edit_${Date.now()}@nexis.app`,
+        password: 'password123',
+      }),
+    });
+    assert.equal(reg.status, 201);
+    const cookies = extractCookies(reg);
+
+    // Reject taken username
+    const clashRes = await fetch(`${baseUrl}/api/users/me`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieHeader(cookies) },
+      body: JSON.stringify({ username: 'nityananda' }),
+    });
+    assert.equal(clashRes.status, 409);
+
+    const newHandle = `ig_updated_${Date.now()}`;
+    const patchRes = await fetch(`${baseUrl}/api/users/me`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieHeader(cookies) },
+      body: JSON.stringify({
+        username: newHandle,
+        displayName: 'Updated Creator',
+        pronouns: 'they/them',
+        category: 'Digital Creator',
+        gender: 'custom',
+        bio: 'Building on NEXIS',
+        links: [
+          { title: 'Portfolio', url: 'https://nexis.dev' },
+          { title: 'GitHub', url: 'https://github.com/nexis' },
+        ],
+        showAccountSuggestions: false,
+      }),
+    });
+    assert.equal(patchRes.status, 200);
+    const updatedUser = (await patchRes.json()).user;
+    assert.equal(updatedUser.username, newHandle);
+    assert.equal(updatedUser.pronouns, 'they/them');
+    assert.equal(updatedUser.category, 'Digital Creator');
+    assert.equal(updatedUser.gender, 'custom');
+    assert.equal(updatedUser.links.length, 2);
+    assert.equal(updatedUser.showAccountSuggestions, false);
+  });
 });

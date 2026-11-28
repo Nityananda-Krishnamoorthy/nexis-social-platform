@@ -1,6 +1,6 @@
 import express from 'express';
 import { getDb } from '../db.js';
-import { optionalAuth, requireAuth, sanitizeUser } from '../auth.js';
+import { optionalAuth, requireAuth, sanitizeUser, signAccessToken } from '../auth.js';
 import { getUserStats } from '../queries.js';
 import { broadcastEvent } from '../events.js';
 import { logActivity } from '../activity.js';
@@ -108,15 +108,72 @@ router.post('/notifications/read', requireAuth, (req, res) => {
 
 router.patch('/me', requireAuth, (req, res) => {
   const db = getDb();
-  const { displayName, bio, location, website, avatarUrl, coverUrl, isPrivate, allowComments } = req.body || {};
+  const {
+    username,
+    displayName,
+    bio,
+    pronouns,
+    category,
+    gender,
+    links,
+    showAccountSuggestions,
+    location,
+    website,
+    avatarUrl,
+    coverUrl,
+    isPrivate,
+    allowComments,
+  } = req.body || {};
 
   const current = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
   if (!current) return res.status(404).json({ error: 'User not found' });
 
+  let nextUsername = current.username;
+  if (username !== undefined) {
+    const cleanHandle = String(username).trim().toLowerCase().replace(/^@/, '');
+    if (!/^[a-z0-9_]{3,30}$/.test(cleanHandle)) {
+      return res.status(400).json({ error: 'Username must be 3-30 lowercase letters, numbers, or underscores' });
+    }
+    if (cleanHandle !== current.username) {
+      const taken = db.prepare('SELECT id FROM users WHERE username = ? AND id != ?').get(cleanHandle, req.user.id);
+      if (taken) {
+        return res.status(409).json({ error: 'That username is already taken' });
+      }
+      nextUsername = cleanHandle;
+    }
+  }
+
+  let nextLinksJson = current.links_json || '[]';
+  let nextWebsite = website !== undefined ? String(website).trim().slice(0, 160) : current.website;
+  if (Array.isArray(links)) {
+    const cleanedLinks = links
+      .filter((l) => l && String(l.url || '').trim())
+      .slice(0, 5)
+      .map((l) => ({
+        title: String(l.title || '').trim().slice(0, 40),
+        url: String(l.url || '').trim().slice(0, 200),
+      }));
+    nextLinksJson = JSON.stringify(cleanedLinks);
+    if (website === undefined && cleanedLinks.length > 0) {
+      nextWebsite = cleanedLinks[0].url;
+    } else if (website === undefined && cleanedLinks.length === 0) {
+      nextWebsite = '';
+    }
+  }
+
+  const allowedGenders = new Set(['prefer_not_to_say', 'male', 'female', 'custom']);
+  const nextGender = gender !== undefined && allowedGenders.has(gender) ? gender : current.gender || 'prefer_not_to_say';
+
   db.prepare(`
     UPDATE users SET
+      username = ?,
       display_name = ?,
       bio = ?,
+      pronouns = ?,
+      category = ?,
+      gender = ?,
+      links_json = ?,
+      show_account_suggestions = ?,
       location = ?,
       website = ?,
       avatar_url = ?,
@@ -125,10 +182,20 @@ router.patch('/me', requireAuth, (req, res) => {
       allow_comments = ?
     WHERE id = ?
   `).run(
+    nextUsername,
     displayName !== undefined ? String(displayName).trim().slice(0, 60) : current.display_name,
-    bio !== undefined ? String(bio).trim().slice(0, 260) : current.bio,
+    bio !== undefined ? String(bio).trim().slice(0, 150) : current.bio,
+    pronouns !== undefined ? String(pronouns).trim().slice(0, 24) : current.pronouns || '',
+    category !== undefined ? String(category).trim().slice(0, 40) : current.category || '',
+    nextGender,
+    nextLinksJson,
+    showAccountSuggestions !== undefined
+      ? showAccountSuggestions
+        ? 1
+        : 0
+      : current.show_account_suggestions ?? 1,
     location !== undefined ? String(location).trim().slice(0, 80) : current.location,
-    website !== undefined ? String(website).trim().slice(0, 160) : current.website,
+    nextWebsite,
     avatarUrl !== undefined ? String(avatarUrl).trim() : current.avatar_url,
     coverUrl !== undefined ? String(coverUrl).trim() : current.cover_url,
     isPrivate !== undefined ? (isPrivate ? 1 : 0) : current.is_private,
@@ -137,6 +204,16 @@ router.patch('/me', requireAuth, (req, res) => {
   );
 
   const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
+  if (nextUsername !== current.username) {
+    const newAccessToken = signAccessToken(updated);
+    res.cookie('nexis_access', newAccessToken, {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: process.env.NODE_ENV === 'production',
+      path: '/',
+      maxAge: 15 * 60 * 1000,
+    });
+  }
   return res.json({ user: sanitizeUser(updated) });
 });
 

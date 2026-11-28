@@ -70,12 +70,24 @@ export function clearAuthCookies(res) {
 
 export function sanitizeUser(row) {
   if (!row) return null;
+  let links = [];
+  try {
+    links = row.links_json ? JSON.parse(row.links_json) : [];
+    if (!Array.isArray(links)) links = [];
+  } catch {
+    links = [];
+  }
   return {
     id: row.id,
     username: row.username,
     displayName: row.display_name,
     email: row.email,
     bio: row.bio || '',
+    pronouns: row.pronouns || '',
+    category: row.category || '',
+    gender: row.gender || 'prefer_not_to_say',
+    links,
+    showAccountSuggestions: row.show_account_suggestions !== undefined ? Boolean(row.show_account_suggestions) : true,
     avatarUrl: row.avatar_url || '',
     coverUrl: row.cover_url || '',
     location: row.location || '',

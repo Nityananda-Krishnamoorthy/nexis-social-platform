@@ -1,16 +1,20 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   BadgeCheck,
   Bookmark,
+  Camera,
   Edit3,
   Globe,
   Grid3X3,
   Heart,
+  Link2,
   Loader2,
   Lock,
   MapPin,
   MessageCircle,
+  Plus,
   ShieldAlert,
+  Trash2,
   UserCheck,
   UserPlus,
   X,
@@ -43,14 +47,24 @@ export default function ProfileView({
 
   const [editing, setEditing] = useState(false);
   const [editForm, setEditForm] = useState({
+    username: '',
     displayName: '',
+    pronouns: '',
     bio: '',
+    category: '',
+    gender: 'prefer_not_to_say',
+    links: [],
     location: '',
-    website: '',
+    avatarUrl: '',
     isPrivate: false,
+    showAccountSuggestions: true,
     allowComments: 'everyone',
   });
+  const [newLinkTitle, setNewLinkTitle] = useState('');
+  const [newLinkUrl, setNewLinkUrl] = useState('');
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [saving, setSaving] = useState(false);
+  const avatarInputRef = useRef(null);
 
   async function loadProfile() {
     setLoading(true);
@@ -68,13 +82,26 @@ export default function ProfileView({
       setPosts(postsData.posts || []);
       setInstants(instData.instants || []);
       setPrivateRestricted(Boolean(postsData.privateRestricted));
+      const p = profData.profile;
+      const initialLinks =
+        Array.isArray(p.links) && p.links.length > 0
+          ? p.links
+          : p.website
+          ? [{ title: 'Website', url: p.website }]
+          : [];
       setEditForm({
-        displayName: profData.profile.displayName || '',
-        bio: profData.profile.bio || '',
-        location: profData.profile.location || '',
-        website: profData.profile.website || '',
-        isPrivate: Boolean(profData.profile.isPrivate),
-        allowComments: profData.profile.allowComments || 'everyone',
+        username: p.username || '',
+        displayName: p.displayName || '',
+        pronouns: p.pronouns || '',
+        bio: p.bio || '',
+        category: p.category || '',
+        gender: p.gender || 'prefer_not_to_say',
+        links: initialLinks,
+        location: p.location || '',
+        avatarUrl: p.avatarUrl || '',
+        isPrivate: Boolean(p.isPrivate),
+        showAccountSuggestions: p.showAccountSuggestions !== undefined ? Boolean(p.showAccountSuggestions) : true,
+        allowComments: p.allowComments || 'everyone',
       });
     } catch (err) {
       onToast?.(err.message, 'error');
@@ -128,6 +155,36 @@ export default function ProfileView({
     }
   }
 
+  async function handleAvatarPick(e) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingAvatar(true);
+    try {
+      const form = new FormData();
+      form.append('media', file);
+      const data = await apiFetch('/api/upload', { method: 'POST', body: form });
+      setEditForm((prev) => ({ ...prev, avatarUrl: data.url }));
+      onToast?.('Profile photo uploaded');
+    } catch (err) {
+      onToast?.(err.message, 'error');
+    } finally {
+      setUploadingAvatar(false);
+      e.target.value = '';
+    }
+  }
+
+  function handleAddLink() {
+    const rawUrl = newLinkUrl.trim();
+    if (!rawUrl) return;
+    const normalizedUrl = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
+    setEditForm((prev) => ({
+      ...prev,
+      links: [...(prev.links || []).slice(0, 4), { title: newLinkTitle.trim() || normalizedUrl.replace(/^https?:\/\//, ''), url: normalizedUrl }],
+    }));
+    setNewLinkTitle('');
+    setNewLinkUrl('');
+  }
+
   async function handleSaveProfile(e) {
     e.preventDefault();
     setSaving(true);
@@ -138,7 +195,11 @@ export default function ProfileView({
       });
       onUserUpdated?.(data.user);
       setEditing(false);
-      await loadProfile();
+      if (data.user?.username && data.user.username !== profile?.username) {
+        onProfileClick?.(data.user.username);
+      } else {
+        await loadProfile();
+      }
       onToast?.('Profile updated');
     } catch (err) {
       onToast?.(err.message, 'error');
@@ -265,9 +326,17 @@ export default function ProfileView({
 
             {/* Bio & Links */}
             <div className="space-y-1">
-              <div className="text-sm font-bold text-slate-900 dark:text-white">{profile.displayName}</div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm font-bold text-slate-900 dark:text-white">{profile.displayName}</span>
+                {profile.pronouns && (
+                  <span className="text-xs text-slate-500 dark:text-slate-400">{profile.pronouns}</span>
+                )}
+              </div>
+              {profile.category && (
+                <div className="text-xs font-medium text-indigo-400">{profile.category}</div>
+              )}
               {profile.bio && (
-                <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-200 leading-relaxed">{profile.bio}</p>
+                <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-200 leading-relaxed whitespace-pre-wrap">{profile.bio}</p>
               )}
               <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500 pt-1">
                 {profile.location && (
@@ -275,7 +344,19 @@ export default function ProfileView({
                     <MapPin className="w-3 h-3" /> {profile.location}
                   </span>
                 )}
-                {profile.website && (
+                {Array.isArray(profile.links) && profile.links.length > 0 ? (
+                  profile.links.map((lk, idx) => (
+                    <a
+                      key={idx}
+                      href={lk.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="flex items-center gap-1 text-cyan-400 hover:underline font-medium"
+                    >
+                      <Link2 className="w-3 h-3" /> {lk.title || lk.url.replace(/^https?:\/\//, '')}
+                    </a>
+                  ))
+                ) : profile.website ? (
                   <a
                     href={profile.website}
                     target="_blank"
@@ -284,7 +365,7 @@ export default function ProfileView({
                   >
                     <Globe className="w-3 h-3" /> {profile.website.replace(/^https?:\/\//, '')}
                   </a>
-                )}
+                ) : null}
               </div>
             </div>
           </div>
@@ -484,83 +565,281 @@ export default function ProfileView({
         </div>
       )}
 
-      {/* Edit Profile Modal */}
+      {/* Instagram-style Edit Profile Modal */}
       {editing && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
           <form
             onSubmit={handleSaveProfile}
-            className="w-full max-w-md rounded-2xl bg-[#0D1119] border border-white/10 p-6 space-y-4"
+            className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl bg-[#0D1119] border border-white/10 p-6 space-y-5 shadow-2xl"
           >
-            <div className="flex items-center justify-between">
-              <h2 className="text-base font-bold text-white">Edit Profile & Privacy</h2>
+            <div className="flex items-center justify-between border-b border-white/10 pb-3">
+              <h2 className="text-base font-extrabold text-white">Edit profile</h2>
               <button type="button" onClick={() => setEditing(false)} className="text-slate-400 hover:text-white">
-                <X className="w-4 h-4" />
+                <X className="w-5 h-5" />
               </button>
             </div>
-            <div>
-              <label className="block text-xs text-slate-400 mb-1">Display Name</label>
-              <input
-                type="text"
-                value={editForm.displayName}
-                onChange={(e) => setEditForm({ ...editForm, displayName: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl bg-[#07090E] border border-white/10 text-sm text-white"
-              />
+
+            {/* Profile Photo Banner Card (Instagram-exact) */}
+            <div className="p-4 rounded-2xl bg-white/[0.04] border border-white/10 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3.5 min-w-0">
+                <img
+                  src={editForm.avatarUrl || profile.avatarUrl}
+                  alt={editForm.displayName}
+                  className="w-14 h-14 rounded-full object-cover bg-indigo-500/20 shrink-0"
+                />
+                <div className="min-w-0">
+                  <div className="text-sm font-bold text-white truncate">@{editForm.username || profile.username}</div>
+                  <div className="text-xs text-slate-400 truncate">{editForm.displayName || profile.displayName}</div>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <input
+                  ref={avatarInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={handleAvatarPick}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => avatarInputRef.current?.click()}
+                  disabled={uploadingAvatar}
+                  className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold flex items-center gap-1.5"
+                >
+                  {uploadingAvatar ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Camera className="w-3.5 h-3.5" />}
+                  Change photo
+                </button>
+                {editForm.avatarUrl && !editForm.avatarUrl.includes('api.dicebear.com') && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setEditForm((prev) => ({
+                        ...prev,
+                        avatarUrl: `https://api.dicebear.com/9.x/notionists/svg?seed=${encodeURIComponent(prev.username || 'nexis')}&backgroundColor=6366f1`,
+                      }))
+                    }
+                    className="p-2 rounded-xl bg-white/5 hover:bg-rose-500/20 text-slate-400 hover:text-rose-300"
+                    title="Remove custom photo"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
             </div>
+
+            {/* Name & Username */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-300 mb-1">Name</label>
+                <input
+                  type="text"
+                  maxLength={60}
+                  value={editForm.displayName}
+                  onChange={(e) => setEditForm({ ...editForm, displayName: e.target.value })}
+                  placeholder="Full name"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#07090E] border border-white/10 text-sm text-white focus:outline-none focus:border-indigo-500"
+                  data-testid="edit-profile-name"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-300 mb-1">Username</label>
+                <input
+                  type="text"
+                  maxLength={30}
+                  value={editForm.username}
+                  onChange={(e) => setEditForm({ ...editForm, username: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '') })}
+                  placeholder="username"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#07090E] border border-white/10 text-sm text-white focus:outline-none focus:border-indigo-500"
+                  data-testid="edit-profile-username"
+                />
+              </div>
+            </div>
+
+            {/* Pronouns & Category */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-300 mb-1">Pronouns</label>
+                <input
+                  type="text"
+                  maxLength={24}
+                  value={editForm.pronouns}
+                  onChange={(e) => setEditForm({ ...editForm, pronouns: e.target.value })}
+                  placeholder="e.g. they/them, he/him, she/her"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#07090E] border border-white/10 text-sm text-white focus:outline-none focus:border-indigo-500"
+                  data-testid="edit-profile-pronouns"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-300 mb-1">Category</label>
+                <select
+                  value={editForm.category}
+                  onChange={(e) => setEditForm({ ...editForm, category: e.target.value })}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#07090E] border border-white/10 text-sm text-white focus:outline-none focus:border-indigo-500"
+                  data-testid="edit-profile-category"
+                >
+                  <option value="">None</option>
+                  <option value="Digital Creator">Digital Creator</option>
+                  <option value="Software Engineer">Software Engineer</option>
+                  <option value="Designer">Designer</option>
+                  <option value="Photographer">Photographer</option>
+                  <option value="Artist">Artist</option>
+                  <option value="Musician">Musician</option>
+                  <option value="Entrepreneur">Entrepreneur</option>
+                  <option value="Public Figure">Public Figure</option>
+                </select>
+              </div>
+            </div>
+
+            {/* Bio with 150-char Instagram counter */}
             <div>
-              <label className="block text-xs text-slate-400 mb-1">Bio</label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-xs font-bold text-slate-300">Bio</label>
+                <span className="text-[11px] text-slate-400">{(editForm.bio || '').length} / 150</span>
+              </div>
               <textarea
                 rows={3}
+                maxLength={150}
                 value={editForm.bio}
                 onChange={(e) => setEditForm({ ...editForm, bio: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl bg-[#07090E] border border-white/10 text-sm text-white resize-none"
+                placeholder="Write a short bio..."
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#07090E] border border-white/10 text-sm text-white resize-none focus:outline-none focus:border-indigo-500"
+                data-testid="edit-profile-bio"
               />
             </div>
-            <div className="grid grid-cols-2 gap-3">
+
+            {/* External Links */}
+            <div className="space-y-2">
+              <label className="block text-xs font-bold text-slate-300">
+                Links ({(editForm.links || []).length}/5)
+              </label>
+              {(editForm.links || []).map((lk, idx) => (
+                <div
+                  key={idx}
+                  className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#07090E] border border-white/10 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="font-semibold text-white truncate">{lk.title || 'Link'}</div>
+                    <div className="text-[11px] text-cyan-400 truncate">{lk.url}</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setEditForm((prev) => ({
+                        ...prev,
+                        links: prev.links.filter((_, i) => i !== idx),
+                      }))
+                    }
+                    className="p-1 text-slate-400 hover:text-rose-400 shrink-0"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+              {(editForm.links || []).length < 5 && (
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    value={newLinkTitle}
+                    onChange={(e) => setNewLinkTitle(e.target.value)}
+                    placeholder="Title (e.g. Portfolio)"
+                    className="sm:w-36 px-3 py-2 rounded-xl bg-[#07090E] border border-white/10 text-xs text-white"
+                  />
+                  <input
+                    type="text"
+                    value={newLinkUrl}
+                    onChange={(e) => setNewLinkUrl(e.target.value)}
+                    placeholder="https://yourwebsite.com"
+                    className="flex-1 px-3 py-2 rounded-xl bg-[#07090E] border border-white/10 text-xs text-white"
+                    data-testid="edit-profile-link-url"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddLink}
+                    disabled={!newLinkUrl.trim()}
+                    className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 disabled:opacity-40 text-xs font-bold text-white flex items-center justify-center gap-1"
+                    data-testid="edit-profile-add-link"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Add
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Gender & Location */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs text-slate-400 mb-1">Location</label>
+                <label className="block text-xs font-bold text-slate-300 mb-1">Gender</label>
+                <select
+                  value={editForm.gender}
+                  onChange={(e) => setEditForm({ ...editForm, gender: e.target.value })}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#07090E] border border-white/10 text-sm text-white focus:outline-none focus:border-indigo-500"
+                >
+                  <option value="prefer_not_to_say">Prefer not to say</option>
+                  <option value="male">Male</option>
+                  <option value="female">Female</option>
+                  <option value="custom">Custom</option>
+                </select>
+                <p className="text-[10px] text-slate-500 mt-1">This won&apos;t be part of your public profile.</p>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-300 mb-1">Location</label>
                 <input
                   type="text"
+                  maxLength={80}
                   value={editForm.location}
                   onChange={(e) => setEditForm({ ...editForm, location: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl bg-[#07090E] border border-white/10 text-sm text-white"
-                />
-              </div>
-              <div>
-                <label className="block text-xs text-slate-400 mb-1">Website</label>
-                <input
-                  type="text"
-                  value={editForm.website}
-                  onChange={(e) => setEditForm({ ...editForm, website: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl bg-[#07090E] border border-white/10 text-sm text-white"
+                  placeholder="City, Country"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#07090E] border border-white/10 text-sm text-white focus:outline-none focus:border-indigo-500"
                 />
               </div>
             </div>
-            <label className="flex items-center justify-between p-3 rounded-xl bg-white/5 border border-white/10 cursor-pointer">
-              <div>
-                <div className="text-xs font-semibold text-white">Private Account</div>
-                <div className="text-[11px] text-slate-400">Require follow approval to view posts</div>
-              </div>
-              <input
-                type="checkbox"
-                checked={editForm.isPrivate}
-                onChange={(e) => setEditForm({ ...editForm, isPrivate: e.target.checked })}
-                className="w-4 h-4 accent-indigo-500"
-              />
-            </label>
-            <div className="flex justify-end gap-2 pt-2">
+
+            {/* Instagram Account Suggestions & Privacy Toggles */}
+            <div className="space-y-2.5">
+              <label className="flex items-center justify-between p-3.5 rounded-xl bg-white/[0.03] border border-white/10 cursor-pointer">
+                <div className="pr-3">
+                  <div className="text-xs font-semibold text-white">Show account suggestions on profiles</div>
+                  <div className="text-[11px] text-slate-400">
+                    Choose whether people can see similar account suggestions on your profile
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={editForm.showAccountSuggestions}
+                  onChange={(e) => setEditForm({ ...editForm, showAccountSuggestions: e.target.checked })}
+                  className="w-4 h-4 accent-indigo-500 shrink-0"
+                />
+              </label>
+
+              <label className="flex items-center justify-between p-3.5 rounded-xl bg-white/[0.03] border border-white/10 cursor-pointer">
+                <div className="pr-3">
+                  <div className="text-xs font-semibold text-white">Private Account</div>
+                  <div className="text-[11px] text-slate-400">Require follow approval to view posts &amp; stories</div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={editForm.isPrivate}
+                  onChange={(e) => setEditForm({ ...editForm, isPrivate: e.target.checked })}
+                  className="w-4 h-4 accent-indigo-500 shrink-0"
+                />
+              </label>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-white/10">
               <button
                 type="button"
                 onClick={() => setEditing(false)}
-                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-300 hover:bg-white/5"
+                className="px-4 py-2.5 rounded-xl text-xs font-semibold text-slate-300 hover:bg-white/5"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={saving}
-                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold"
+                className="px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold"
+                data-testid="edit-profile-submit"
               >
-                {saving ? 'Saving...' : 'Save Changes'}
+                {saving ? 'Submitting...' : 'Submit'}
               </button>
             </div>
           </form>
