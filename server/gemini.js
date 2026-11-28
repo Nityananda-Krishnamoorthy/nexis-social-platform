@@ -323,7 +323,7 @@ Respond clearly using concise markdown bullet points when helpful.`,
   }
 
   return {
-    reply: `Here's a smart NEXIS Studio breakdown for *"${lastUserMsg.slice(0, 80)}"*:\n\n• **Content Angle:** Pair a concrete engineering takeaway with a short visual or question to boost replies.\n• **Your Network Snapshot:** You have **${userStats.postsCount ?? 0}** posts and **${userStats.followersCount ?? 0}** followers—engaging in trending tags like \`#gemini\` and \`#fullstack\` can expand reach in the *For You* ranking.\n• **Next Action:** Try the **Draft with Gemini** button in the post composer, or mention \`@gemini\` in any thread!\n\n*(Running in Smart Local Demo mode — add a Gemini API key in Settings for live Gemini 2.5 Flash responses.)*`,
+    reply: `Here's a NEXIS Studio breakdown for *"${lastUserMsg.slice(0, 80)}"*:\n\n• **Content Angle:** Pair a concrete engineering takeaway with a short visual or question to boost replies.\n• **Your Network Snapshot:** You have **${userStats.postsCount ?? 0}** posts and **${userStats.followersCount ?? 0}** followers—engaging in trending tags like \`#gemini\` and \`#fullstack\` can expand reach in the *For You* ranking.\n• **Next Action:** Try the **Draft with Gemini** button in the post composer, or mention \`@gemini\` in any thread!`,
     mode: 'demo',
     model: 'local-smart-fallback',
   };

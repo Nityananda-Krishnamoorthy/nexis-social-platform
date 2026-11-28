@@ -1,13 +1,6 @@
 import React, { useState } from 'react';
-import { Lock, Sparkles, UserPlus, X } from 'lucide-react';
+import { Lock, UserPlus, X } from 'lucide-react';
 import { apiFetch } from '../api/client';
-
-const DEMO_USERS = [
-  { username: 'nityananda', label: 'Nityananda K', role: 'Creator & Admin' },
-  { username: 'maya_ai', label: 'Maya Lin', role: 'AI Architect' },
-  { username: 'arjun_dev', label: 'Arjun Rao', role: 'Security Eng' },
-  { username: 'elena_design', label: 'Elena Vance', role: 'Private Account' },
-];
 
 export default function AuthModal({ isOpen, onClose, onSuccess }) {
   const [mode, setMode] = useState('login');
@@ -45,23 +38,6 @@ export default function AuthModal({ isOpen, onClose, onSuccess }) {
     }
   }
 
-  async function handleDemoLogin(demoUsername) {
-    setError('');
-    setLoading(true);
-    try {
-      const data = await apiFetch('/api/auth/demo', {
-        method: 'POST',
-        body: JSON.stringify({ username: demoUsername }),
-      });
-      onSuccess(data.user, data.demoKeyPair || null);
-      onClose();
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setLoading(false);
-    }
-  }
-
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
       <div className="w-full max-w-md rounded-2xl bg-[#0D1119] border border-white/10 shadow-2xl overflow-hidden">
@@ -74,7 +50,7 @@ export default function AuthModal({ isOpen, onClose, onSuccess }) {
               <h2 className="text-base font-bold text-white">
                 {mode === 'login' ? 'Sign in to NEXIS' : 'Join NEXIS'}
               </h2>
-              <p className="text-xs text-slate-400">JWT HTTP-Only Cookie Authentication</p>
+              <p className="text-xs text-slate-400">Encrypted session authentication</p>
             </div>
           </div>
           <button
@@ -125,7 +101,7 @@ export default function AuthModal({ isOpen, onClose, onSuccess }) {
                     required
                     value={identifier}
                     onChange={(e) => setIdentifier(e.target.value)}
-                    placeholder="nityananda or nityananda@nexis.dev"
+                    placeholder="Enter username or email"
                     className="w-full px-3.5 py-2.5 rounded-xl bg-[#07090E] border border-white/10 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
                   />
                 </div>
@@ -136,7 +112,7 @@ export default function AuthModal({ isOpen, onClose, onSuccess }) {
                     required
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder="••••••••"
+                    placeholder="Enter your password"
                     className="w-full px-3.5 py-2.5 rounded-xl bg-[#07090E] border border-white/10 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
                   />
                 </div>
@@ -151,7 +127,7 @@ export default function AuthModal({ isOpen, onClose, onSuccess }) {
                       required
                       value={username}
                       onChange={(e) => setUsername(e.target.value)}
-                      placeholder="alex_dev"
+                      placeholder="username"
                       className="w-full px-3 py-2 rounded-xl bg-[#07090E] border border-white/10 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
                     />
                   </div>
@@ -162,7 +138,7 @@ export default function AuthModal({ isOpen, onClose, onSuccess }) {
                       required
                       value={displayName}
                       onChange={(e) => setDisplayName(e.target.value)}
-                      placeholder="Alex Mercer"
+                      placeholder="Full name"
                       className="w-full px-3 py-2 rounded-xl bg-[#07090E] border border-white/10 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
                     />
                   </div>
@@ -174,7 +150,7 @@ export default function AuthModal({ isOpen, onClose, onSuccess }) {
                     required
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="alex@example.com"
+                    placeholder="you@example.com"
                     className="w-full px-3.5 py-2 rounded-xl bg-[#07090E] border border-white/10 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
                   />
                 </div>
@@ -196,7 +172,7 @@ export default function AuthModal({ isOpen, onClose, onSuccess }) {
                     type="text"
                     value={bio}
                     onChange={(e) => setBio(e.target.value)}
-                    placeholder="Building cool things on the web"
+                    placeholder="Tell people a little about yourself"
                     className="w-full px-3.5 py-2 rounded-xl bg-[#07090E] border border-white/10 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
                   />
                 </div>
@@ -212,26 +188,6 @@ export default function AuthModal({ isOpen, onClose, onSuccess }) {
               {loading ? 'Authenticating...' : mode === 'login' ? 'Sign In' : 'Create NEXIS Account'}
             </button>
           </form>
-
-          <div className="pt-3 border-t border-white/10">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2.5 flex items-center gap-1.5">
-              <Sparkles className="w-3.5 h-3.5 text-cyan-400" /> Instant Demo Accounts
-            </p>
-            <div className="grid grid-cols-2 gap-2">
-              {DEMO_USERS.map((u) => (
-                <button
-                  key={u.username}
-                  type="button"
-                  disabled={loading}
-                  onClick={() => handleDemoLogin(u.username)}
-                  className="text-left px-3 py-2 rounded-xl bg-white/[0.03] hover:bg-white/[0.08] border border-white/10 transition-colors"
-                >
-                  <div className="text-xs font-semibold text-white truncate">{u.label}</div>
-                  <div className="text-[11px] text-slate-400 truncate">@{u.username} • {u.role}</div>
-                </button>
-              ))}
-            </div>
-          </div>
         </div>
       </div>
     </div>

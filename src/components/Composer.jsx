@@ -79,7 +79,7 @@ export default function Composer({ user, initialDraft = '', onPostCreated, onReq
       setContent(data.text);
       setGeminiUsed(true);
       setShowGeminiBox(false);
-      onToast?.(`Drafted with Gemini (${data.mode === 'live' ? 'Live 2.5 Flash' : 'Smart Demo'})`);
+      onToast?.(`Drafted with Gemini (${data.mode === 'live' ? 'Live 2.5 Flash' : 'Smart Assistant'})`);
     } catch (err) {
       onToast?.(err.message, 'error');
     } finally {

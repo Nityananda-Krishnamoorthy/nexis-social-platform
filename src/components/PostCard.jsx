@@ -459,7 +459,7 @@ export default function PostCard({
                 <Sparkles className="w-3.5 h-3.5" /> Gemini Thread Insights
               </span>
               <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-white/10 text-slate-300">
-                Sentiment: {aiAnalysis.sentiment} • {aiAnalysis.mode === 'live' ? 'Gemini 2.5 Flash' : 'Smart Demo'}
+                Sentiment: {aiAnalysis.sentiment} • {aiAnalysis.mode === 'live' ? 'Gemini 2.5 Flash' : 'NEXIS AI'}
               </span>
             </div>
             <p className="text-xs leading-relaxed text-slate-200">{aiAnalysis.summary}</p>

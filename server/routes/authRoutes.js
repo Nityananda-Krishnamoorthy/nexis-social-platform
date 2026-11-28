@@ -85,33 +85,6 @@ router.post('/login', (req, res) => {
   return res.json(session);
 });
 
-router.post('/demo', (req, res) => {
-  const db = getDb();
-  const target = String(req.body?.username || 'nityananda').toLowerCase().replace(/^@/, '');
-  const allowed = new Set(['nityananda', 'maya_ai', 'arjun_dev', 'elena_design']);
-  const username = allowed.has(target) ? target : 'nityananda';
-  const userRow = db.prepare('SELECT * FROM users WHERE username = ?').get(username);
-  if (!userRow) {
-    return res.status(404).json({ error: 'Demo account not found' });
-  }
-  const session = issueSession(res, userRow);
-  const privRow = db.prepare('SELECT private_key_jwk FROM demo_e2ee_keys WHERE user_id = ?').get(userRow.id);
-  if (privRow) {
-    const privateKeyJwk = JSON.parse(privRow.private_key_jwk);
-    const { d: _secret, ...rest } = privateKeyJwk;
-    const publicKeyJwk = { ...rest, key_ops: [] };
-    db.prepare(`
-      INSERT INTO user_e2ee_keys (user_id, public_key_jwk, updated_at)
-      VALUES (?, ?, datetime('now'))
-      ON CONFLICT(user_id) DO UPDATE SET
-        public_key_jwk = excluded.public_key_jwk,
-        updated_at = datetime('now')
-    `).run(userRow.id, JSON.stringify(publicKeyJwk));
-    session.demoKeyPair = { publicKeyJwk, privateKeyJwk };
-  }
-  return res.json(session);
-});
-
 router.post('/refresh', (req, res) => {
   const rawToken = req.cookies?.nexis_refresh || req.body?.refreshToken;
   if (!rawToken) {

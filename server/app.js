@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 
 import { initDatabase } from './db.js';
-import { seedDatabase } from './seed.js';
+import { ensureGeminiSystemAccount, seedDatabase } from './seed.js';
 import { seedDemoE2eeChat } from './e2eeDemo.js';
 import { seedSocialExtras } from './socialSeed.js';
 import { optionalAuth } from './auth.js';
@@ -36,14 +36,21 @@ dotenv.config();
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-export function createApp({ dbPath, skipSeed = false } = {}) {
+export function createApp({
+  dbPath,
+  skipSeed = false,
+  seedDemo = process.env.SEED_DEMO === 'true',
+} = {}) {
   initServerSentry();
   initDatabase(dbPath);
   let seedPromise = Promise.resolve();
   if (!skipSeed) {
-    seedDatabase();
-    seedSocialExtras();
-    seedPromise = seedDemoE2eeChat().catch((err) => console.error('E2EE seed error:', err));
+    ensureGeminiSystemAccount();
+    if (seedDemo) {
+      seedDatabase();
+      seedSocialExtras();
+      seedPromise = seedDemoE2eeChat().catch((err) => console.error('E2EE seed error:', err));
+    }
   }
 
   const app = express();

@@ -28,7 +28,7 @@ function cookieHeader(map) {
 }
 
 before(async () => {
-  const app = createApp({ dbPath: ':memory:', skipSeed: false });
+  const app = createApp({ dbPath: ':memory:', skipSeed: false, seedDemo: true });
   await app.locals.seedPromise;
   server = http.createServer(app);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -301,18 +301,13 @@ describe('NEXIS Full-Stack API', () => {
     assert.equal(readRes.status, 200);
     assert.equal((await readRes.json()).markedCount, 1);
 
-    // Demo login always returns mathematically matching publicKeyJwk & privateKeyJwk
+    // Production build disables passwordless /api/auth/demo endpoint
     const demoRes = await fetch(`${baseUrl}/api/auth/demo`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ username: 'nityananda' }),
     });
-    assert.equal(demoRes.status, 200);
-    const demoData = await demoRes.json();
-    assert.ok(demoData.demoKeyPair);
-    assert.equal(demoData.demoKeyPair.publicKeyJwk.x, demoData.demoKeyPair.privateKeyJwk.x);
-    assert.equal(demoData.demoKeyPair.publicKeyJwk.y, demoData.demoKeyPair.privateKeyJwk.y);
-    assert.equal(demoData.demoKeyPair.publicKeyJwk.d, undefined);
+    assert.equal(demoRes.status, 404);
   });
 
   it('supports 24h Stories, Instants, Account Activity, Blocking/Unblocking, and Live Video Call signaling', async () => {

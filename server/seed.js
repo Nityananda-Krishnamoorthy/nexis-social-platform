@@ -1,4 +1,5 @@
 import bcrypt from 'bcryptjs';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -58,10 +59,37 @@ export function extractMentions(text) {
   return [...new Set(matches.map((m) => m.slice(1).toLowerCase()))];
 }
 
+export function ensureGeminiSystemAccount() {
+  const db = getDb();
+  const existing = db.prepare("SELECT id FROM users WHERE username = 'gemini'").get();
+  if (existing) return existing.id;
+
+  const randomHash = bcrypt.hashSync(crypto.randomBytes(24).toString('hex'), 10);
+  const res = db
+    .prepare(`
+      INSERT INTO users (username, display_name, email, password_hash, bio, avatar_url, cover_url, location, website, verified, is_private)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `)
+    .run(
+      'gemini',
+      'Gemini AI',
+      'gemini@nexis.app',
+      randomHash,
+      'Official NEXIS AI Assistant. Mention @gemini in any thread for instant insights, summaries, and technical help.',
+      'https://api.dicebear.com/9.x/bottts-neutral/svg?seed=GeminiAI&backgroundColor=4f46e5',
+      'linear-gradient(135deg, #4f46e5 0%, #06b6d4 100%)',
+      'Google Cloud',
+      'https://ai.google.dev',
+      1,
+      0
+    );
+  return res.lastInsertRowid;
+}
+
 export function seedDatabase() {
   const db = getDb();
-  const count = db.prepare('SELECT COUNT(*) AS cnt FROM users').get().cnt;
-  if (count > 0) return;
+  const existingDemo = db.prepare("SELECT id FROM users WHERE username = 'nityananda'").get();
+  if (existingDemo) return;
 
   const demoPasswordHash = bcrypt.hashSync('NexisDemo!2026', 10);
 
@@ -144,19 +172,7 @@ export function seedDatabase() {
     1
   ).lastInsertRowid;
 
-  const geminiBotId = insertUser.run(
-    'gemini',
-    'Gemini AI',
-    'gemini@nexis.dev',
-    demoPasswordHash,
-    'Official NEXIS AI Assistant. Mention @gemini in any thread for instant insights, summaries, and technical help.',
-    'https://api.dicebear.com/9.x/bottts-neutral/svg?seed=GeminiAI&backgroundColor=4f46e5',
-    'linear-gradient(135deg, #4f46e5 0%, #06b6d4 100%)',
-    'Google Cloud',
-    'https://ai.google.dev',
-    1,
-    0
-  ).lastInsertRowid;
+  const geminiBotId = ensureGeminiSystemAccount();
 
   // Follow relationships
   const insertFollow = db.prepare('INSERT INTO follows (follower_id, following_id, status) VALUES (?, ?, ?)');

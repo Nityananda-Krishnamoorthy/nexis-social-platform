@@ -45,7 +45,7 @@ export default function App() {
   const [feedMode, setFeedMode] = useState('for_you'); // for_you | following
   const [activeTag, setActiveTag] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
-  const [profileHandle, setProfileHandle] = useState('nityananda');
+  const [profileHandle, setProfileHandle] = useState('');
   const [composerDraft, setComposerDraft] = useState('');
 
   const [posts, setPosts] = useState([]);
@@ -794,10 +794,7 @@ export default function App() {
       <AuthModal
         isOpen={authModalOpen}
         onClose={() => setAuthModalOpen(false)}
-        onSuccess={async (loggedInUser, demoKeyPair) => {
-          if (demoKeyPair) {
-            await ensureUserE2eeKeys(loggedInUser.id, apiFetch, demoKeyPair).catch(() => {});
-          }
+        onSuccess={(loggedInUser) => {
           setUser(loggedInUser);
           showToast(`Welcome back, ${loggedInUser.displayName}!`);
         }}
