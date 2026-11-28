@@ -1,0 +1,49 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    color-scheme: dark;
+  }
+
+  html.light {
+    color-scheme: light;
+  }
+
+  body {
+    font-family: 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, sans-serif;
+  }
+}
+
+.gemini-gradient {
+  background: linear-gradient(135deg, #6366f1 0%, #22d3ee 50%, #ec4899 100%);
+}
+
+.gemini-border {
+  position: relative;
+  background: linear-gradient(#0d1119, #0d1119) padding-box,
+    linear-gradient(135deg, rgba(99, 102, 241, 0.55), rgba(34, 211, 238, 0.45), rgba(236, 72, 153, 0.45)) border-box;
+  border: 1px solid transparent;
+}
+
+html.light .gemini-border {
+  background: linear-gradient(#ffffff, #ffffff) padding-box,
+    linear-gradient(135deg, rgba(99, 102, 241, 0.5), rgba(34, 211, 238, 0.45), rgba(236, 72, 153, 0.4)) border-box;
+}
+
+/* Clean custom scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.25);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.45);
+}
