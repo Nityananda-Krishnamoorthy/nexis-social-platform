@@ -10,7 +10,13 @@ function formatSec(sec) {
   return `${m}:${rem}`;
 }
 
-export default function VoiceMessageBubble({ src, initialDuration = 0, isMine = false }) {
+export default function VoiceMessageBubble({ src, initialDuration = 0, waveform = null, isMine = false }) {
+  const bars = useMemo(() => {
+    if (Array.isArray(waveform) && waveform.length >= 12) {
+      return waveform.slice(0, 24);
+    }
+    return BAR_HEIGHTS;
+  }, [waveform]);
   const audioRef = useRef(null);
   const [playing, setPlaying] = useState(false);
   const [duration, setDuration] = useState(initialDuration || 0);
@@ -90,10 +96,10 @@ export default function VoiceMessageBubble({ src, initialDuration = 0, isMine = 
         {playing ? <Pause className="w-3.5 h-3.5 fill-current" /> : <Play className="w-3.5 h-3.5 fill-current ml-0.5" />}
       </button>
 
-      {/* Instagram 24-bar Seekable Waveform */}
+      {/* Instagram Seekable Waveform */}
       <div className="flex-1 flex items-center gap-[2px] h-7 cursor-pointer">
-        {BAR_HEIGHTS.map((h, idx) => {
-          const active = idx / BAR_HEIGHTS.length <= progress;
+        {bars.map((h, idx) => {
+          const active = idx / bars.length <= progress;
           return (
             <button
               key={idx}

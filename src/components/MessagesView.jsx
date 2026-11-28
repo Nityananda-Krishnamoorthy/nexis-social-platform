@@ -19,6 +19,7 @@ import {
   LogOut,
   Mic,
   Palette,
+  Pause,
   Phone,
   Reply,
   Search,
@@ -157,10 +158,17 @@ export default function MessagesView({
 
   // Voice Note Recording
   const [recording, setRecording] = useState(false);
+  const [recordingPaused, setRecordingPaused] = useState(false);
   const [recordingSec, setRecordingSec] = useState(0);
+  const [liveBars, setLiveBars] = useState(() => Array(20).fill(22));
   const mediaRecorderRef = useRef(null);
   const audioChunksRef = useRef([]);
   const recordingTimerRef = useRef(null);
+  const analyserTimerRef = useRef(null);
+  const audioCtxRef = useRef(null);
+  const sampledPeaksRef = useRef([]);
+  const recordingPausedRef = useRef(false);
+  recordingPausedRef.current = recordingPaused;
   const recordingSecRef = useRef(0);
   recordingSecRef.current = recordingSec;
 
@@ -777,6 +785,24 @@ export default function MessagesView({
     });
   }
 
+  function pickAudioMimeType() {
+    if (typeof MediaRecorder === 'undefined' || !MediaRecorder.isTypeSupported) return '';
+    for (const mt of ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus']) {
+      if (MediaRecorder.isTypeSupported(mt)) return mt;
+    }
+    return '';
+  }
+
+  function downSamplePeaks(peaks, targetLen = 24) {
+    if (!peaks.length) return Array.from({ length: targetLen }, (_, i) => 30 + ((i * 17) % 55));
+    const out = [];
+    for (let i = 0; i < targetLen; i++) {
+      const idx = Math.min(peaks.length - 1, Math.floor((i / targetLen) * peaks.length));
+      out.push(Math.max(18, Math.min(100, Math.round(peaks[idx]))));
+    }
+    return out;
+  }
+
   async function startVoiceRecording() {
     if (!navigator.mediaDevices?.getUserMedia) {
       onToast?.('Microphone recording is not supported on this browser', 'error');
@@ -784,23 +810,58 @@ export default function MessagesView({
     }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mr = new MediaRecorder(stream);
+      const mimeType = pickAudioMimeType();
+      const mr = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
       audioChunksRef.current = [];
+      sampledPeaksRef.current = [];
+      setLiveBars(Array(20).fill(20));
+
+      // Live AudioContext analyser for Instagram-style reactive mic bars
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (AudioCtx) {
+          const ctx = new AudioCtx();
+          const src = ctx.createMediaStreamSource(stream);
+          const analyser = ctx.createAnalyser();
+          analyser.fftSize = 64;
+          src.connect(analyser);
+          audioCtxRef.current = ctx;
+          const dataArr = new Uint8Array(analyser.frequencyBinCount);
+          analyserTimerRef.current = setInterval(() => {
+            if (recordingPausedRef.current) return;
+            analyser.getByteFrequencyData(dataArr);
+            const avg = dataArr.reduce((a, b) => a + b, 0) / dataArr.length;
+            const level = Math.max(18, Math.min(100, Math.round((avg / 140) * 100)));
+            sampledPeaksRef.current.push(level);
+            setLiveBars((prev) => [...prev.slice(1), level]);
+          }, 80);
+        }
+      } catch {
+        // fallback if Web Audio unavailable
+      }
+
       mr.ondataavailable = (e) => {
         if (e.data.size > 0) audioChunksRef.current.push(e.data);
       };
       mr.onstop = async () => {
         stream.getTracks().forEach((t) => t.stop());
+        if (analyserTimerRef.current) clearInterval(analyserTimerRef.current);
+        if (audioCtxRef.current && audioCtxRef.current.state !== 'closed') {
+          audioCtxRef.current.close().catch(() => {});
+        }
         if (audioChunksRef.current.length === 0) return;
-        const blob = new Blob(audioChunksRef.current, { type: mr.mimeType || 'audio/webm' });
+        const resolvedMime = mr.mimeType || mimeType || 'audio/webm';
+        const ext = resolvedMime.includes('mp4') ? 'm4a' : resolvedMime.includes('ogg') ? 'ogg' : 'webm';
+        const blob = new Blob(audioChunksRef.current, { type: resolvedMime });
         const capturedDur = Math.max(1, recordingSecRef.current);
+        const waveform = downSamplePeaks(sampledPeaksRef.current, 24);
         const form = new FormData();
-        form.append('media', blob, `voice-${Date.now()}.webm`);
+        form.append('media', blob, `voice-${Date.now()}.${ext}`);
         setUploading(true);
         try {
           const uploaded = await apiFetch('/api/upload', { method: 'POST', body: form });
           await sendPayload(
-            { text: '', audioUrl: uploaded.url, audioDuration: capturedDur, replyTo: replyingTo || null },
+            { text: '', audioUrl: uploaded.url, audioDuration: capturedDur, waveform, replyTo: replyingTo || null },
             true
           );
         } catch (err) {
@@ -810,22 +871,39 @@ export default function MessagesView({
         }
       };
       mediaRecorderRef.current = mr;
-      mr.start();
+      mr.start(250);
       setRecording(true);
+      setRecordingPaused(false);
       setRecordingSec(0);
-      recordingTimerRef.current = setInterval(() => setRecordingSec((s) => s + 1), 1000);
+      recordingTimerRef.current = setInterval(() => {
+        if (!recordingPausedRef.current) setRecordingSec((s) => s + 1);
+      }, 1000);
     } catch {
       onToast?.('Microphone permission denied', 'error');
     }
   }
 
+  function togglePauseRecording() {
+    const mr = mediaRecorderRef.current;
+    if (!mr) return;
+    if (mr.state === 'recording' && mr.pause) {
+      mr.pause();
+      setRecordingPaused(true);
+    } else if (mr.state === 'paused' && mr.resume) {
+      mr.resume();
+      setRecordingPaused(false);
+    }
+  }
+
   function stopVoiceRecording(cancel = false) {
     if (recordingTimerRef.current) clearInterval(recordingTimerRef.current);
+    if (analyserTimerRef.current) clearInterval(analyserTimerRef.current);
     if (cancel) audioChunksRef.current = [];
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
       mediaRecorderRef.current.stop();
     }
     setRecording(false);
+    setRecordingPaused(false);
     setRecordingSec(0);
   }
 
@@ -1408,6 +1486,7 @@ export default function MessagesView({
                                   <VoiceMessageBubble
                                     src={resolveApiUrl(m.decrypted.audioUrl)}
                                     initialDuration={m.decrypted.audioDuration || 0}
+                                    waveform={m.decrypted.waveform || null}
                                     isMine={isMine}
                                   />
                                 )}
@@ -1577,27 +1656,48 @@ export default function MessagesView({
                   )}
 
                   {recording ? (
-                    <div className="flex items-center justify-between px-4 py-2 rounded-full bg-rose-500/15 border border-rose-500/40 text-xs">
-                      <span className="text-rose-300 font-bold flex items-center gap-2">
-                        <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse" />
-                        Recording voice message ({recordingSec}s)
+                    <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-indigo-600 text-white text-xs shadow-lg">
+                      <button
+                        type="button"
+                        onClick={() => stopVoiceRecording(true)}
+                        className="p-1.5 rounded-full bg-white/15 hover:bg-rose-500 text-white shrink-0"
+                        title="Discard voice message"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+
+                      <span className="font-mono font-bold text-[11px] shrink-0 flex items-center gap-1.5">
+                        <span className={`w-2 h-2 rounded-full bg-rose-400 ${recordingPaused ? '' : 'animate-pulse'}`} />
+                        0:{String(recordingSec).padStart(2, '0')}
                       </span>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => stopVoiceRecording(true)}
-                          className="px-2.5 py-1 rounded-full bg-white/10 text-slate-300 font-semibold"
-                        >
-                          Cancel
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => stopVoiceRecording(false)}
-                          className="px-3 py-1 rounded-full bg-rose-600 text-white font-bold flex items-center gap-1"
-                        >
-                          <Square className="w-3 h-3 fill-white" /> Send
-                        </button>
+
+                      <div className="flex-1 flex items-center gap-[2px] h-6 overflow-hidden">
+                        {liveBars.map((h, i) => (
+                          <span
+                            key={i}
+                            className="flex-1 rounded-full bg-white/85 transition-all duration-75"
+                            style={{ height: `${h}%` }}
+                          />
+                        ))}
                       </div>
+
+                      <button
+                        type="button"
+                        onClick={togglePauseRecording}
+                        className="p-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white shrink-0"
+                        title={recordingPaused ? 'Resume' : 'Pause'}
+                      >
+                        {recordingPaused ? <Mic className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => stopVoiceRecording(false)}
+                        className="px-3 py-1.5 rounded-full bg-white text-indigo-600 font-extrabold flex items-center gap-1 shrink-0"
+                        title="Send voice message"
+                      >
+                        <Send className="w-3 h-3" />
+                      </button>
                     </div>
                   ) : (
                     <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-100 dark:bg-[#131824] border border-slate-200 dark:border-white/10">
