@@ -158,6 +158,10 @@ export async function decryptDirectMessage(myPrivateKeyJwk, msg, currentUserId) 
       text: parsed.text || '',
       mediaUrl: parsed.mediaUrl || '',
       mediaAlt: parsed.mediaAlt || '',
+      audioUrl: parsed.audioUrl || '',
+      audioDuration: parsed.audioDuration || 0,
+      waveform: Array.isArray(parsed.waveform) ? parsed.waveform : null,
+      replyTo: parsed.replyTo || null,
       undecryptable: false,
     };
   } catch {

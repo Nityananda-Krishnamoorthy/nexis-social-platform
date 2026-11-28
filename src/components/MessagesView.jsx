@@ -167,6 +167,7 @@ export default function MessagesView({
   const analyserTimerRef = useRef(null);
   const audioCtxRef = useRef(null);
   const sampledPeaksRef = useRef([]);
+  const discardRecordingRef = useRef(false);
   const recordingPausedRef = useRef(false);
   recordingPausedRef.current = recordingPaused;
   const recordingSecRef = useRef(0);
@@ -814,6 +815,7 @@ export default function MessagesView({
       const mr = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
       audioChunksRef.current = [];
       sampledPeaksRef.current = [];
+      discardRecordingRef.current = false;
       setLiveBars(Array(20).fill(20));
 
       // Live AudioContext analyser for Instagram-style reactive mic bars
@@ -849,7 +851,7 @@ export default function MessagesView({
         if (audioCtxRef.current && audioCtxRef.current.state !== 'closed') {
           audioCtxRef.current.close().catch(() => {});
         }
-        if (audioChunksRef.current.length === 0) return;
+        if (discardRecordingRef.current || audioChunksRef.current.length === 0) return;
         const resolvedMime = mr.mimeType || mimeType || 'audio/webm';
         const ext = resolvedMime.includes('mp4') ? 'm4a' : resolvedMime.includes('ogg') ? 'ogg' : 'webm';
         const blob = new Blob(audioChunksRef.current, { type: resolvedMime });
@@ -896,6 +898,7 @@ export default function MessagesView({
   }
 
   function stopVoiceRecording(cancel = false) {
+    discardRecordingRef.current = cancel;
     if (recordingTimerRef.current) clearInterval(recordingTimerRef.current);
     if (analyserTimerRef.current) clearInterval(analyserTimerRef.current);
     if (cancel) audioChunksRef.current = [];
