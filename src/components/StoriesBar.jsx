@@ -754,14 +754,14 @@ export default function StoriesBar({ currentUser, openCreateSignal = 0, onRequir
                     className="w-8 h-8 rounded-full border border-white/40 shrink-0"
                   />
                   <div className="min-w-0">
-                    <div className="text-xs font-bold text-white flex items-center gap-1.5 truncate">
-                      <span>@{activeGroup.author.username}</span>
+                    <div className="text-xs font-bold text-white flex items-center gap-1.5 min-w-0">
+                      <span className="truncate">@{activeGroup.author.username}</span>
                       {activeStory.visibility === 'close_friends' && (
-                        <span className="px-1.5 py-0.5 rounded-md bg-emerald-500 text-white text-[9px] font-extrabold">
+                        <span className="px-1.5 py-0.5 rounded-md bg-emerald-500 text-white text-[9px] font-extrabold shrink-0">
                           Close Friends
                         </span>
                       )}
-                      {activeStory.visibility === 'followers' && <Lock className="w-3 h-3 text-amber-300" />}
+                      {activeStory.visibility === 'followers' && <Lock className="w-3 h-3 text-amber-300 shrink-0" />}
                     </div>
                     <div className="text-[10px] text-white/75">
                       {timeAgo(activeStory.createdAt)} • {activeStory.durationSec || 15}s
