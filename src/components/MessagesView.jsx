@@ -1086,7 +1086,7 @@ export default function MessagesView({
         {/* Right Active Chat Thread (Full-screen on mobile < md) */}
         <div
           className={`flex-1 flex flex-col min-w-0 bg-white dark:bg-[#07090E] ${
-            !activeConvId ? 'hidden md:flex' : 'fixed inset-0 z-30 md:static flex'
+            !activeConvId ? 'hidden md:flex' : 'fixed inset-0 z-40 md:static flex'
           }`}
         >
           {!activeConversation ? (
@@ -1680,7 +1680,7 @@ export default function MessagesView({
 
               {/* Chat Info & Privacy Settings Drawer (Full-screen on mobile < md, side panel on desktop) */}
               {showChatInfo && (
-                <div className="fixed inset-0 z-40 md:static md:w-72 shrink-0 border-l border-white/10 bg-[#0B0F17] flex flex-col overflow-y-auto p-4 space-y-5">
+                <div className="fixed inset-0 z-50 md:static md:w-72 shrink-0 border-l border-white/10 bg-[#0B0F17] flex flex-col overflow-y-auto p-4 space-y-5">
                   <div className="flex items-center justify-between">
                     <h2 className="text-xs font-extrabold uppercase tracking-wider text-slate-300">Chat Details</h2>
                     <button
