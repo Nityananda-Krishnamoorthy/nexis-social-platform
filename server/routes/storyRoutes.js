@@ -7,6 +7,34 @@ import { broadcastEvent } from '../events.js';
 
 const router = express.Router();
 
+function parseStickers(raw) {
+  try {
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function getPollResults(db, storyId, viewerId, stickers) {
+  if (!stickers?.poll?.question || !Array.isArray(stickers.poll.options)) return null;
+  const rows = db
+    .prepare('SELECT option_index, COUNT(*) AS cnt FROM story_poll_votes WHERE story_id = ? GROUP BY option_index')
+    .all(storyId);
+  const counts = [0, 0];
+  for (const r of rows) {
+    if (r.option_index === 0 || r.option_index === 1) counts[r.option_index] = r.cnt;
+  }
+  const myRow = viewerId
+    ? db.prepare('SELECT option_index FROM story_poll_votes WHERE story_id = ? AND user_id = ?').get(storyId, viewerId)
+    : null;
+  return {
+    counts,
+    total: counts[0] + counts[1],
+    myVote: myRow ? myRow.option_index : null,
+  };
+}
+
 router.get('/', optionalAuth, (req, res) => {
   const db = getDb();
   const viewerId = req.user?.id || null;
@@ -34,6 +62,9 @@ router.get('/', optionalAuth, (req, res) => {
     const viewsCount = db.prepare('SELECT COUNT(*) AS c FROM story_views WHERE story_id = ?').get(s.id).c;
     const reactionsCount = db.prepare('SELECT COUNT(*) AS c FROM story_reactions WHERE story_id = ?').get(s.id).c;
 
+    const stickers = parseStickers(s.stickers_json);
+    const pollResults = getPollResults(db, s.id, viewerId, stickers);
+
     const formatted = {
       id: s.id,
       mediaUrl: s.media_url || '',
@@ -42,6 +73,8 @@ router.get('/', optionalAuth, (req, res) => {
       bgGradient: s.bg_gradient,
       textOverlay: s.text_overlay || '',
       caption: s.caption || '',
+      stickers,
+      pollResults,
       music: (() => {
         try {
           return s.music_json ? JSON.parse(s.music_json) : null;
@@ -62,11 +95,13 @@ router.get('/', optionalAuth, (req, res) => {
         author: sanitizeUser(author),
         stories: [],
         hasUnviewed: false,
+        hasCloseFriends: false,
       });
     }
     const bucket = grouped.get(s.user_id);
     bucket.stories.push(formatted);
     if (!viewedByMe) bucket.hasUnviewed = true;
+    if (s.visibility === 'close_friends') bucket.hasCloseFriends = true;
   }
 
   // Put current user's stories first, then unviewed stories first
@@ -89,16 +124,35 @@ router.post('/', requireAuth, (req, res) => {
     textOverlay = '',
     caption = '',
     music = null,
+    stickers = {},
     visibility = 'public',
   } = req.body || {};
-  if (!mediaUrl && !String(textOverlay).trim()) {
-    return res.status(400).json({ error: 'Story needs an image, video, or text overlay' });
+  const hasPoll = Boolean(stickers?.poll?.question && Array.isArray(stickers?.poll?.options) && stickers.poll.options.length >= 2);
+  if (!mediaUrl && !String(textOverlay).trim() && !hasPoll) {
+    return res.status(400).json({ error: 'Story needs an image, video, text overlay, or sticker' });
   }
 
   const db = getDb();
-  const vis = visibility === 'followers' ? 'followers' : 'public';
+  const vis = ['followers', 'close_friends'].includes(visibility) ? visibility : 'public';
   const grad = bgGradient || 'linear-gradient(135deg, #4f46e5 0%, #06b6d4 100%)';
   const safeMediaType = ['image', 'video'].includes(mediaType) ? mediaType : 'image';
+
+  const safeStickers = {
+    textStyle: ['classic', 'modern', 'neon', 'typewriter'].includes(stickers?.textStyle) ? stickers.textStyle : 'classic',
+    textColor: String(stickers?.textColor || '#ffffff').slice(0, 20),
+    location: String(stickers?.location || '').trim().slice(0, 50),
+    mention: String(stickers?.mention || '').trim().replace(/^@/, '').slice(0, 30),
+    link: String(stickers?.link || '').trim().slice(0, 160),
+    poll: hasPoll
+      ? {
+          question: String(stickers.poll.question).trim().slice(0, 80),
+          options: [
+            String(stickers.poll.options[0] || 'Yes').trim().slice(0, 32),
+            String(stickers.poll.options[1] || 'No').trim().slice(0, 32),
+          ],
+        }
+      : null,
+  };
 
   // Compute Story playback duration: min 15s (or 30s with music/video), max 60s depending on content
   let computedDuration = 15;
@@ -116,8 +170,8 @@ router.post('/', requireAuth, (req, res) => {
   computedDuration = Math.min(60, Math.max(15, Math.round(computedDuration)));
 
   const inserted = db.prepare(`
-    INSERT INTO stories (user_id, media_url, media_type, duration_sec, bg_gradient, text_overlay, caption, music_json, visibility, expires_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now', '+24 hours'))
+    INSERT INTO stories (user_id, media_url, media_type, duration_sec, bg_gradient, text_overlay, caption, music_json, stickers_json, visibility, expires_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now', '+24 hours'))
   `).run(
     req.user.id,
     String(mediaUrl).trim(),
@@ -127,6 +181,7 @@ router.post('/', requireAuth, (req, res) => {
     String(textOverlay).trim().slice(0, 220),
     String(caption).trim().slice(0, 240),
     music ? JSON.stringify(music) : '',
+    JSON.stringify(safeStickers),
     vis
   );
 
@@ -143,6 +198,8 @@ router.post('/', requireAuth, (req, res) => {
       bgGradient: s.bg_gradient,
       textOverlay: s.text_overlay,
       caption: s.caption,
+      stickers: safeStickers,
+      pollResults: safeStickers.poll ? { counts: [0, 0], total: 0, myVote: null } : null,
       music: music || null,
       visibility: s.visibility,
       expiresAt: s.expires_at,
@@ -187,6 +244,31 @@ router.post('/:id/react', requireAuth, (req, res) => {
   logActivity(req.user.id, 'interaction', `Reacted ${emoji} to a story`, story.caption || '', story.id);
   const reactionsCount = db.prepare('SELECT COUNT(*) AS c FROM story_reactions WHERE story_id = ?').get(story.id).c;
   return res.json({ ok: true, reactionsCount });
+});
+
+router.post('/:id/poll-vote', requireAuth, (req, res) => {
+  const db = getDb();
+  const story = db.prepare('SELECT * FROM stories WHERE id = ?').get(req.params.id);
+  if (!story) return res.status(404).json({ error: 'Story not found' });
+
+  const stickers = parseStickers(story.stickers_json);
+  if (!stickers?.poll?.question) {
+    return res.status(400).json({ error: 'This story does not have a poll' });
+  }
+
+  const optionIndex = Number(req.body?.optionIndex);
+  if (optionIndex !== 0 && optionIndex !== 1) {
+    return res.status(400).json({ error: 'Invalid poll option' });
+  }
+
+  db.prepare(`
+    INSERT INTO story_poll_votes (story_id, user_id, option_index)
+    VALUES (?, ?, ?)
+    ON CONFLICT(story_id, user_id) DO UPDATE SET option_index = excluded.option_index
+  `).run(story.id, req.user.id, optionIndex);
+
+  const pollResults = getPollResults(db, story.id, req.user.id, stickers);
+  return res.json({ ok: true, pollResults });
 });
 
 router.get('/:id/viewers', requireAuth, (req, res) => {

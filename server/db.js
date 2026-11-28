@@ -222,6 +222,16 @@ export function initDatabase(customPath) {
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
     );
 
+    CREATE TABLE IF NOT EXISTS story_poll_votes (
+      story_id INTEGER NOT NULL,
+      user_id INTEGER NOT NULL,
+      option_index INTEGER NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      PRIMARY KEY (story_id, user_id),
+      FOREIGN KEY (story_id) REFERENCES stories(id) ON DELETE CASCADE,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
     CREATE TABLE IF NOT EXISTS instants (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       user_id INTEGER NOT NULL,
@@ -309,6 +319,7 @@ export function initDatabase(customPath) {
     "ALTER TABLE stories ADD COLUMN music_json TEXT DEFAULT ''",
     "ALTER TABLE stories ADD COLUMN duration_sec INTEGER DEFAULT 15",
     "ALTER TABLE stories ADD COLUMN media_type TEXT DEFAULT 'image'",
+    "ALTER TABLE stories ADD COLUMN stickers_json TEXT DEFAULT '{}'",
     "ALTER TABLE instants ADD COLUMN music_json TEXT DEFAULT ''",
     "ALTER TABLE users ADD COLUMN global_read_receipts INTEGER DEFAULT 1",
     "ALTER TABLE users ADD COLUMN global_typing_indicator INTEGER DEFAULT 1",

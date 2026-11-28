@@ -753,4 +753,41 @@ describe('NEXIS Full-Stack API', () => {
     assert.equal(updatedUser.links.length, 2);
     assert.equal(updatedUser.showAccountSuggestions, false);
   });
+
+  it('supports Instagram Story stickers, interactive polls, and Close Friends visibility', async () => {
+    const storyRes = await fetch(`${baseUrl}/api/stories`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieHeader(userCookies) },
+      body: JSON.stringify({
+        textOverlay: 'Shipping Stories v2!',
+        visibility: 'close_friends',
+        stickers: {
+          textStyle: 'neon',
+          location: 'Bengaluru',
+          link: 'https://nexis.dev',
+          poll: {
+            question: 'Dark mode or Light mode?',
+            options: ['Dark', 'Light'],
+          },
+        },
+      }),
+    });
+    assert.equal(storyRes.status, 201);
+    const createdStory = (await storyRes.json()).story;
+    assert.equal(createdStory.visibility, 'close_friends');
+    assert.equal(createdStory.stickers.textStyle, 'neon');
+    assert.equal(createdStory.stickers.location, 'Bengaluru');
+    assert.equal(createdStory.stickers.poll.question, 'Dark mode or Light mode?');
+
+    const voteRes = await fetch(`${baseUrl}/api/stories/${createdStory.id}/poll-vote`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieHeader(userCookies) },
+      body: JSON.stringify({ optionIndex: 0 }),
+    });
+    assert.equal(voteRes.status, 200);
+    const voteData = await voteRes.json();
+    assert.equal(voteData.pollResults.total, 1);
+    assert.deepEqual(voteData.pollResults.counts, [1, 0]);
+    assert.equal(voteData.pollResults.myVote, 0);
+  });
 });
