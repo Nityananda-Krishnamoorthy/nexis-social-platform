@@ -830,4 +830,45 @@ describe('NEXIS Full-Stack API', () => {
     assert.equal(react2.status, 200);
     assert.deepEqual((await react2.json()).reactions, {});
   });
+
+  it('supports unified Instagram-style search across accounts, tags, audio, and recent searches', async () => {
+    const searchRes = await fetch(`${baseUrl}/api/search?q=maya`, {
+      headers: { Cookie: cookieHeader(userCookies) },
+    });
+    assert.equal(searchRes.status, 200);
+    const searchData = await searchRes.json();
+    assert.ok(Array.isArray(searchData.accounts));
+    assert.ok(searchData.accounts.some((u) => u.username === 'maya_ai'));
+    assert.ok(Array.isArray(searchData.tags));
+    assert.ok(Array.isArray(searchData.reels));
+    assert.ok(Array.isArray(searchData.audio));
+    assert.ok(Array.isArray(searchData.posts));
+
+    const saveRes = await fetch(`${baseUrl}/api/activity/search`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieHeader(userCookies) },
+      body: JSON.stringify({
+        type: 'account',
+        username: 'maya_ai',
+        displayName: 'Maya Lin',
+        query: '@maya_ai',
+      }),
+    });
+    assert.equal(saveRes.status, 200);
+
+    const recentRes = await fetch(`${baseUrl}/api/activity/search`, {
+      headers: { Cookie: cookieHeader(userCookies) },
+    });
+    assert.equal(recentRes.status, 200);
+    const recentData = await recentRes.json();
+    assert.ok(recentData.recentSearches.length >= 1);
+    const mayaEntry = recentData.recentSearches.find((r) => r.username === 'maya_ai');
+    assert.ok(mayaEntry);
+
+    const delRes = await fetch(`${baseUrl}/api/activity/search/${mayaEntry.id}`, {
+      method: 'DELETE',
+      headers: { Cookie: cookieHeader(userCookies) },
+    });
+    assert.equal(delRes.status, 200);
+  });
 });

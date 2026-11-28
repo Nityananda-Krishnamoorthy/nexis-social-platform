@@ -106,10 +106,94 @@ router.get('/', requireAuth, (req, res) => {
   });
 });
 
+function parseSearchEntry(row) {
+  let meta = null;
+  try {
+    const parsed = JSON.parse(row.detail);
+    if (parsed && typeof parsed === 'object') meta = parsed;
+  } catch {
+    // legacy plain-text query
+  }
+  return {
+    id: row.id,
+    type: meta?.type || 'query',
+    query: meta?.query || row.detail || '',
+    label: meta?.label || meta?.displayName || meta?.query || row.detail || '',
+    sublabel: meta?.sublabel || (meta?.username ? `@${meta.username}` : ''),
+    username: meta?.username || null,
+    avatarUrl: meta?.avatarUrl || null,
+    verified: Boolean(meta?.verified),
+    tag: meta?.tag || null,
+    createdAt: row.created_at,
+  };
+}
+
+router.get('/search', requireAuth, (req, res) => {
+  const db = getDb();
+  const rows = db
+    .prepare(
+      "SELECT id, detail, created_at FROM activity_logs WHERE user_id = ? AND category = 'search' ORDER BY created_at DESC, id DESC LIMIT 40"
+    )
+    .all(req.user.id);
+
+  const seen = new Set();
+  const recentSearches = [];
+  for (const row of rows) {
+    const entry = parseSearchEntry(row);
+    const key = `${entry.type}:${(entry.username || entry.tag || entry.query || '').toLowerCase()}`;
+    if (!entry.label || seen.has(key)) continue;
+    seen.add(key);
+    recentSearches.push(entry);
+    if (recentSearches.length >= 15) break;
+  }
+
+  return res.json({ recentSearches });
+});
+
 router.post('/search', requireAuth, (req, res) => {
+  const db = getDb();
   const query = String(req.body?.query || '').trim();
-  if (!query) return res.json({ ok: true });
-  logActivity(req.user.id, 'search', 'Searched NEXIS', query);
+  const type = String(req.body?.type || 'query');
+  const username = req.body?.username ? String(req.body.username).trim().toLowerCase() : null;
+  const tag = req.body?.tag ? String(req.body.tag).trim().toLowerCase().replace(/^#/, '') : null;
+
+  if (!query && !username && !tag) return res.json({ ok: true });
+
+  const payload =
+    type === 'account' && username
+      ? JSON.stringify({
+          type: 'account',
+          username,
+          displayName: req.body?.displayName || username,
+          avatarUrl: req.body?.avatarUrl || '',
+          verified: Boolean(req.body?.verified),
+          query: `@${username}`,
+        })
+      : type === 'tag' && tag
+      ? JSON.stringify({
+          type: 'tag',
+          tag,
+          label: `#${tag}`,
+          sublabel: req.body?.sublabel || 'Hashtag',
+          query: `#${tag}`,
+        })
+      : query;
+
+  // Deduplicate exact prior search so it moves to the top
+  db.prepare("DELETE FROM activity_logs WHERE user_id = ? AND category = 'search' AND detail = ?").run(
+    req.user.id,
+    payload
+  );
+  logActivity(req.user.id, 'search', 'Searched NEXIS', payload);
+  return res.json({ ok: true });
+});
+
+router.delete('/search/:id', requireAuth, (req, res) => {
+  const db = getDb();
+  db.prepare("DELETE FROM activity_logs WHERE id = ? AND user_id = ? AND category = 'search'").run(
+    req.params.id,
+    req.user.id
+  );
   return res.json({ ok: true });
 });
 

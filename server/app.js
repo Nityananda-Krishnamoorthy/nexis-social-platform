@@ -25,6 +25,7 @@ import noteRoutes from './routes/noteRoutes.js';
 import musicRoutes from './routes/musicRoutes.js';
 import spotifyRoutes from './routes/spotifyRoutes.js';
 import diagnosticsRoutes from './routes/diagnosticsRoutes.js';
+import searchRoutes from './routes/searchRoutes.js';
 import {
   captureDiagnosticWarning,
   captureServerError,
@@ -141,6 +142,7 @@ export function createApp({
   app.use('/api/music', musicRoutes);
   app.use('/api/spotify', spotifyRoutes);
   app.use('/api/diagnostics', diagnosticsRoutes);
+  app.use('/api/search', searchRoutes);
 
   // Serve built Vite app in production
   const distDir = path.join(__dirname, '..', 'dist');
