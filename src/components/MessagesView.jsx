@@ -46,6 +46,7 @@ import {
 } from '../utils/e2ee';
 import { timeAgo } from '../utils/format';
 import NotesBar from './NotesBar';
+import VoiceMessageBubble from './VoiceMessageBubble';
 
 const CHAT_THEMES = {
   obsidian: {
@@ -160,6 +161,8 @@ export default function MessagesView({
   const mediaRecorderRef = useRef(null);
   const audioChunksRef = useRef([]);
   const recordingTimerRef = useRef(null);
+  const recordingSecRef = useRef(0);
+  recordingSecRef.current = recordingSec;
 
   const [typingUserName, setTypingUserName] = useState('');
   const [showNewChat, setShowNewChat] = useState(false);
@@ -790,12 +793,16 @@ export default function MessagesView({
         stream.getTracks().forEach((t) => t.stop());
         if (audioChunksRef.current.length === 0) return;
         const blob = new Blob(audioChunksRef.current, { type: mr.mimeType || 'audio/webm' });
+        const capturedDur = Math.max(1, recordingSecRef.current);
         const form = new FormData();
         form.append('media', blob, `voice-${Date.now()}.webm`);
         setUploading(true);
         try {
           const uploaded = await apiFetch('/api/upload', { method: 'POST', body: form });
-          await sendPayload({ text: '', audioUrl: uploaded.url, replyTo: replyingTo || null }, true);
+          await sendPayload(
+            { text: '', audioUrl: uploaded.url, audioDuration: capturedDur, replyTo: replyingTo || null },
+            true
+          );
         } catch (err) {
           onToast?.(err.message, 'error');
         } finally {
@@ -1398,10 +1405,10 @@ export default function MessagesView({
                                   />
                                 )}
                                 {m.decrypted?.audioUrl && (
-                                  <audio
-                                    controls
+                                  <VoiceMessageBubble
                                     src={resolveApiUrl(m.decrypted.audioUrl)}
-                                    className="h-8 max-w-[210px]"
+                                    initialDuration={m.decrypted.audioDuration || 0}
+                                    isMine={isMine}
                                   />
                                 )}
                                 {m.decrypted?.text && (
