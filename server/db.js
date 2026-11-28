@@ -336,6 +336,7 @@ export function initDatabase(customPath) {
     "ALTER TABLE direct_messages ADD COLUMN view_once_opened INTEGER DEFAULT 0",
     "ALTER TABLE direct_messages ADD COLUMN expires_at TEXT DEFAULT NULL",
     "ALTER TABLE direct_messages ADD COLUMN group_envelopes_json TEXT DEFAULT ''",
+    "ALTER TABLE direct_messages ADD COLUMN reactions_json TEXT DEFAULT '{}'",
   ]) {
     try {
       db.exec(stmt);

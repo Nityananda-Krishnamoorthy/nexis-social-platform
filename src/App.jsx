@@ -187,6 +187,13 @@ export default function App() {
         // ignore
       }
     });
+    es.addEventListener('dm_reaction', (evt) => {
+      try {
+        window.dispatchEvent(new CustomEvent('nexis:dm_reaction', { detail: JSON.parse(evt.data) }));
+      } catch {
+        // ignore
+      }
+    });
     es.addEventListener('dm_view_once_opened', (evt) => {
       try {
         window.dispatchEvent(new CustomEvent('nexis:dm_view_once_opened', { detail: JSON.parse(evt.data) }));

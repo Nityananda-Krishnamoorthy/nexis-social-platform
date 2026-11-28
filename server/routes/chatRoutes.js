@@ -31,6 +31,7 @@ function formatMessageRow(row) {
     senderPubJwk: safeJsonParse(row.sender_pub_jwk),
     recipientPubJwk: safeJsonParse(row.recipient_pub_jwk),
     groupEnvelopes: wiped ? null : safeJsonParse(row.group_envelopes_json),
+    reactions: safeJsonParse(row.reactions_json, {}),
     isViewOnce: Boolean(row.is_view_once),
     viewOnceOpened: Boolean(row.view_once_opened),
     expiresAt: row.expires_at || null,
@@ -605,6 +606,34 @@ router.delete('/messages/:messageId', requireAuth, (req, res) => {
     broadcastEvent('dm_deleted', { conversationId: msg.conversation_id, messageId: msg.id }, uid);
   }
   return res.json({ ok: true, messageId: msg.id });
+});
+
+router.post('/messages/:messageId/react', requireAuth, (req, res) => {
+  const db = getDb();
+  const msg = db.prepare('SELECT * FROM direct_messages WHERE id = ?').get(req.params.messageId);
+  if (!msg) return res.status(404).json({ error: 'Message not found' });
+
+  const conv = getConversationForUser(msg.conversation_id, req.user.id);
+  if (!conv) return res.status(403).json({ error: 'Forbidden' });
+
+  const emoji = String(req.body?.emoji || '❤️').slice(0, 8);
+  const reactions = safeJsonParse(msg.reactions_json, {});
+  const key = String(req.user.id);
+  if (reactions[key] === emoji) {
+    delete reactions[key];
+  } else {
+    reactions[key] = emoji;
+  }
+
+  db.prepare('UPDATE direct_messages SET reactions_json = ? WHERE id = ?').run(JSON.stringify(reactions), msg.id);
+  for (const uid of getParticipantIds(msg.conversation_id)) {
+    broadcastEvent(
+      'dm_reaction',
+      { conversationId: msg.conversation_id, messageId: msg.id, reactions },
+      uid
+    );
+  }
+  return res.json({ ok: true, messageId: msg.id, reactions });
 });
 
 // Live Audio / Video WebRTC Call Signaling & Call Logs

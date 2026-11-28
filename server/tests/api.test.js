@@ -790,4 +790,44 @@ describe('NEXIS Full-Stack API', () => {
     assert.deepEqual(voteData.pollResults.counts, [1, 0]);
     assert.equal(voteData.pollResults.myVote, 0);
   });
+
+  it('supports Instagram DM emoji reactions and toggle removal', async () => {
+    const convRes = await fetch(`${baseUrl}/api/chat/conversations`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieHeader(userCookies) },
+      body: JSON.stringify({ username: 'maya_ai' }),
+    });
+    const conv = (await convRes.json()).conversation;
+
+    const msgRes = await fetch(`${baseUrl}/api/chat/conversations/${conv.id}/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieHeader(userCookies) },
+      body: JSON.stringify({
+        ciphertext: 'abc',
+        iv: 'def',
+        senderPubJwk: { kty: 'EC', crv: 'P-256', x: '1', y: '2' },
+        recipientPubJwk: { kty: 'EC', crv: 'P-256', x: '3', y: '4' },
+      }),
+    });
+    assert.equal(msgRes.status, 201);
+    const msg = (await msgRes.json()).message;
+
+    const react1 = await fetch(`${baseUrl}/api/chat/messages/${msg.id}/react`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieHeader(userCookies) },
+      body: JSON.stringify({ emoji: '❤️' }),
+    });
+    assert.equal(react1.status, 200);
+    const r1Data = await react1.json();
+    assert.equal(Object.values(r1Data.reactions)[0], '❤️');
+
+    // Toggling the same emoji removes it
+    const react2 = await fetch(`${baseUrl}/api/chat/messages/${msg.id}/react`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieHeader(userCookies) },
+      body: JSON.stringify({ emoji: '❤️' }),
+    });
+    assert.equal(react2.status, 200);
+    assert.deepEqual((await react2.json()).reactions, {});
+  });
 });

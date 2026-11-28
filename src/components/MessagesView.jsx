@@ -11,26 +11,31 @@ import {
   ChevronUp,
   Eye,
   Flame,
+  Heart,
   ImagePlus,
   Info,
   Loader2,
   Lock,
   LogOut,
-  MessageSquarePlus,
+  Mic,
   Palette,
   Phone,
+  Reply,
   Search,
   Send,
   ShieldAlert,
   ShieldCheck,
+  Smile,
   Sparkles,
+  Square,
+  SquarePen,
   Trash2,
   UserPlus,
   Users,
   Video,
   X,
 } from 'lucide-react';
-import { apiFetch } from '../api/client';
+import { apiFetch, resolveApiUrl } from '../api/client';
 import {
   computeSafetyFingerprint,
   decryptDirectMessage,
@@ -95,6 +100,8 @@ const DISAPPEARING_OPTIONS = [
   { value: 604800, label: '7 days' },
 ];
 
+const QUICK_REACTIONS = ['❤️', '😂', '😮', '😢', '👏', '🔥'];
+
 function formatDisappearingLabel(sec) {
   if (!sec || sec <= 0) return null;
   if (sec < 60) return `${sec}s`;
@@ -107,6 +114,15 @@ function getConversationTitle(conv) {
   if (!conv) return '';
   if (conv.isGroup) return conv.groupName || 'Encrypted Group';
   return conv.peer?.displayName || conv.peer?.username || 'Direct Chat';
+}
+
+function groupReactions(reactionsMap) {
+  const counts = {};
+  for (const emoji of Object.values(reactionsMap || {})) {
+    if (!emoji) continue;
+    counts[emoji] = (counts[emoji] || 0) + 1;
+  }
+  return Object.entries(counts);
 }
 
 export default function MessagesView({
@@ -127,15 +143,27 @@ export default function MessagesView({
   const [loadingConvs, setLoadingConvs] = useState(true);
   const [loadingMsgs, setLoadingMsgs] = useState(false);
 
+  const [inboxFilter, setInboxFilter] = useState('all'); // 'all' | 'unread' | 'groups'
+  const [inboxSearch, setInboxSearch] = useState('');
+
   const [text, setText] = useState('');
   const [mediaUrl, setMediaUrl] = useState('');
   const [viewOnce, setViewOnce] = useState(false);
+  const [replyingTo, setReplyingTo] = useState(null); // { id, senderName, preview }
+  const [reactPickerMsgId, setReactPickerMsgId] = useState(null);
   const [uploading, setUploading] = useState(false);
   const [sending, setSending] = useState(false);
 
+  // Voice Note Recording
+  const [recording, setRecording] = useState(false);
+  const [recordingSec, setRecordingSec] = useState(0);
+  const mediaRecorderRef = useRef(null);
+  const audioChunksRef = useRef([]);
+  const recordingTimerRef = useRef(null);
+
   const [typingUserName, setTypingUserName] = useState('');
   const [showNewChat, setShowNewChat] = useState(false);
-  const [newChatMode, setNewChatMode] = useState('dm'); // 'dm' | 'group'
+  const [newChatMode, setNewChatMode] = useState('dm');
   const [groupNameInput, setGroupNameInput] = useState('');
   const [selectedGroupMembers, setSelectedGroupMembers] = useState([]);
   const [creatingChat, setCreatingChat] = useState(false);
@@ -173,13 +201,24 @@ export default function MessagesView({
     [conversations, activeConvId]
   );
 
+  const filteredConversations = useMemo(() => {
+    const q = inboxSearch.trim().toLowerCase();
+    return conversations.filter((c) => {
+      if (inboxFilter === 'unread' && !(c.unreadCount > 0)) return false;
+      if (inboxFilter === 'groups' && !c.isGroup) return false;
+      if (!q) return true;
+      const title = getConversationTitle(c).toLowerCase();
+      const handle = (c.peer?.username || '').toLowerCase();
+      return title.includes(q) || handle.includes(q);
+    });
+  }, [conversations, inboxFilter, inboxSearch]);
+
   const activeTheme = CHAT_THEMES[activeConversation?.theme] || CHAT_THEMES.obsidian;
 
   useEffect(() => {
     setEditingGroupName(activeConversation?.groupName || '');
   }, [activeConversation?.id, activeConversation?.groupName]);
 
-  // Ensure local ECDH keypair exists & is registered
   useEffect(() => {
     if (!currentUser) return;
     const stored = getStoredKeyPair(currentUser.id);
@@ -190,7 +229,6 @@ export default function MessagesView({
     ensureUserE2eeKeys(currentUser.id, apiFetch).then(setMyKeyPair);
   }, [currentUser?.id]);
 
-  // Decrypt last-message previews for inbox list
   const decryptPreview = useCallback(
     async (conv, keyPair) => {
       const lm = conv?.lastMessage;
@@ -203,7 +241,8 @@ export default function MessagesView({
         return;
       }
       const dec = await decryptDirectMessage(keyPair.privateKeyJwk, lm, currentUser.id);
-      setDecryptedPreviews((prev) => ({ ...prev, [conv.id]: dec.text || (dec.mediaUrl ? '📷 Photo' : '') }));
+      const label = dec.text || (dec.audioUrl ? '🎤 Voice message' : dec.mediaUrl ? '📷 Photo' : '');
+      setDecryptedPreviews((prev) => ({ ...prev, [conv.id]: label }));
     },
     [currentUser]
   );
@@ -237,7 +276,6 @@ export default function MessagesView({
     conversations.forEach((c) => decryptPreview(c, myKeyPair));
   }, [conversations, myKeyPair, decryptPreview]);
 
-  // Open direct chat if navigated from Profile "Message" button
   useEffect(() => {
     if (!currentUser || !initialTargetUsername) return;
     (async () => {
@@ -257,12 +295,13 @@ export default function MessagesView({
     })();
   }, [currentUser, initialTargetUsername, onTargetConsumed, onToast]);
 
-  // Load & decrypt messages for active conversation
   useEffect(() => {
     if (!activeConvId || !currentUser || !myKeyPair) return;
     let cancelled = false;
     setShowSearchInChat(false);
     setChatSearchQuery('');
+    setReplyingTo(null);
+    setReactPickerMsgId(null);
 
     (async () => {
       setLoadingMsgs(true);
@@ -297,7 +336,6 @@ export default function MessagesView({
     };
   }, [activeConvId, currentUser?.id, myKeyPair, onUnreadTotalChange, onToast]);
 
-  // Periodically remove disappearing messages once their expiresAt passes
   useEffect(() => {
     if (!messages.some((m) => m.expiresAt)) return undefined;
     const timer = setInterval(() => {
@@ -307,7 +345,6 @@ export default function MessagesView({
     return () => clearInterval(timer);
   }, [messages]);
 
-  // Compute E2EE safety fingerprint when 1:1 conversation changes
   useEffect(() => {
     if (!myKeyPair?.publicKeyJwk || !activeConversation?.peer?.publicKeyJwk || activeConversation?.isGroup) {
       setSafetyFingerprint('');
@@ -318,7 +355,6 @@ export default function MessagesView({
     );
   }, [myKeyPair, activeConversation?.peer?.publicKeyJwk, activeConversation?.isGroup]);
 
-  // Scroll to bottom when messages update (unless user is actively searching)
   useEffect(() => {
     if (!chatSearchQuery.trim()) {
       bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -348,7 +384,7 @@ export default function MessagesView({
 
         const previewStr = message.isViewOnce
           ? '💣 View-once message'
-          : decrypted.text || (decrypted.mediaUrl ? '📷 Photo' : '');
+          : decrypted.text || (decrypted.audioUrl ? '🎤 Voice message' : decrypted.mediaUrl ? '📷 Photo' : '');
         setDecryptedPreviews((prev) => ({
           ...prev,
           [message.conversationId]: previewStr,
@@ -375,7 +411,7 @@ export default function MessagesView({
           return updated;
         });
       } catch {
-        // ignore malformed event
+        // ignore
       }
     };
 
@@ -401,6 +437,15 @@ export default function MessagesView({
       }
     };
 
+    const handleReaction = (evt) => {
+      const data = evt.detail;
+      if (Number(data.conversationId) === Number(activeConvIdRef.current)) {
+        setMessages((prev) =>
+          prev.map((m) => (m.id === data.messageId ? { ...m, reactions: data.reactions || {} } : m))
+        );
+      }
+    };
+
     const handleViewOnceOpened = (evt) => {
       const data = evt.detail;
       if (Number(data.conversationId) === Number(activeConvIdRef.current)) {
@@ -420,7 +465,6 @@ export default function MessagesView({
       setConversations((prev) => {
         const next = prev.map((c) => {
           if (c.id !== conversation.id) return c;
-          // Preserve our own per-user mySettings if the broadcast originated from another participant
           return {
             ...conversation,
             mySettings:
@@ -446,6 +490,7 @@ export default function MessagesView({
     window.addEventListener('nexis:dm_typing', handleTyping);
     window.addEventListener('nexis:dm_read', handleRead);
     window.addEventListener('nexis:dm_deleted', handleDeleted);
+    window.addEventListener('nexis:dm_reaction', handleReaction);
     window.addEventListener('nexis:dm_view_once_opened', handleViewOnceOpened);
     window.addEventListener('nexis:dm_settings_updated', handleSettingsUpdated);
     window.addEventListener('nexis:dm_conversation_created', handleConvCreated);
@@ -455,13 +500,13 @@ export default function MessagesView({
       window.removeEventListener('nexis:dm_typing', handleTyping);
       window.removeEventListener('nexis:dm_read', handleRead);
       window.removeEventListener('nexis:dm_deleted', handleDeleted);
+      window.removeEventListener('nexis:dm_reaction', handleReaction);
       window.removeEventListener('nexis:dm_view_once_opened', handleViewOnceOpened);
       window.removeEventListener('nexis:dm_settings_updated', handleSettingsUpdated);
       window.removeEventListener('nexis:dm_conversation_created', handleConvCreated);
     };
   }, [currentUser, myKeyPair, loadConversations, onUnreadTotalChange]);
 
-  // Protected View-Once anti-capture listeners
   useEffect(() => {
     if (!viewingOnceMsg) {
       setCaptureBlurred(false);
@@ -493,7 +538,6 @@ export default function MessagesView({
     };
   }, [viewingOnceMsg, onToast]);
 
-  // Load people for New Chat / Add Group Member pickers
   useEffect(() => {
     if ((!showNewChat && !showChatInfo) || !currentUser) return;
     apiFetch(`/api/chat/people?q=${encodeURIComponent(peopleSearch)}`)
@@ -501,7 +545,6 @@ export default function MessagesView({
       .catch(() => {});
   }, [showNewChat, showChatInfo, peopleSearch, currentUser]);
 
-  // Search-in-chat matches
   const searchMatches = useMemo(() => {
     const q = chatSearchQuery.trim().toLowerCase();
     if (!q) return [];
@@ -517,8 +560,7 @@ export default function MessagesView({
   useEffect(() => {
     if (!searchMatches.length) return;
     const targetId = searchMatches[searchMatchIdx] || searchMatches[0];
-    const el = messageRefs.current[targetId];
-    el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    messageRefs.current[targetId]?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }, [searchMatchIdx, searchMatches]);
 
   async function startConversationWith(username) {
@@ -646,16 +688,12 @@ export default function MessagesView({
     }
   }
 
-  async function handleSend(e) {
-    e.preventDefault();
-    if (!activeConversation || !myKeyPair || (!text.trim() && !mediaUrl) || sending) return;
-
+  async function sendPayload(payloadObj, resetComposer = true) {
+    if (!activeConversation || !myKeyPair || sending) return;
     setSending(true);
     emitTyping(false);
     try {
-      const payload = { text: text.trim(), mediaUrl };
       let body;
-
       if (activeConversation.isGroup) {
         const participants = activeConversation.participants || [];
         const resolvedParticipants = await Promise.all(
@@ -669,7 +707,7 @@ export default function MessagesView({
           myKeyPair.privateKeyJwk,
           myKeyPair.publicKeyJwk,
           resolvedParticipants,
-          payload
+          payloadObj
         );
         if (Object.keys(groupEnvelopes).length === 0) {
           throw new Error('Group members have not initialized E2EE keys yet.');
@@ -689,7 +727,7 @@ export default function MessagesView({
           setSending(false);
           return;
         }
-        const encrypted = await encryptDirectMessage(myKeyPair.privateKeyJwk, peerPub, payload);
+        const encrypted = await encryptDirectMessage(myKeyPair.privateKeyJwk, peerPub, payloadObj);
         body = {
           ciphertext: encrypted.ciphertext,
           iv: encrypted.iv,
@@ -705,19 +743,97 @@ export default function MessagesView({
       });
 
       const msg = data.message;
-      const decrypted = { text: text.trim(), mediaUrl, undecryptable: false };
+      const decrypted = { ...payloadObj, undecryptable: false };
       setMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, { ...msg, decrypted }]));
       setDecryptedPreviews((prev) => ({
         ...prev,
-        [activeConversation.id]: viewOnce ? '💣 View-once message' : decrypted.text || '📷 Photo',
+        [activeConversation.id]: viewOnce
+          ? '💣 View-once message'
+          : decrypted.text || (decrypted.audioUrl ? '🎤 Voice message' : '📷 Photo'),
       }));
-      setText('');
-      setMediaUrl('');
-      setViewOnce(false);
+      if (resetComposer) {
+        setText('');
+        setMediaUrl('');
+        setViewOnce(false);
+        setReplyingTo(null);
+      }
     } catch (err) {
       onToast?.(err.message, 'error');
     } finally {
       setSending(false);
+    }
+  }
+
+  async function handleSend(e) {
+    e.preventDefault();
+    if (!text.trim() && !mediaUrl) return;
+    await sendPayload({
+      text: text.trim(),
+      mediaUrl,
+      replyTo: replyingTo || null,
+    });
+  }
+
+  async function startVoiceRecording() {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      onToast?.('Microphone recording is not supported on this browser', 'error');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mr = new MediaRecorder(stream);
+      audioChunksRef.current = [];
+      mr.ondataavailable = (e) => {
+        if (e.data.size > 0) audioChunksRef.current.push(e.data);
+      };
+      mr.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        if (audioChunksRef.current.length === 0) return;
+        const blob = new Blob(audioChunksRef.current, { type: mr.mimeType || 'audio/webm' });
+        const form = new FormData();
+        form.append('media', blob, `voice-${Date.now()}.webm`);
+        setUploading(true);
+        try {
+          const uploaded = await apiFetch('/api/upload', { method: 'POST', body: form });
+          await sendPayload({ text: '', audioUrl: uploaded.url, replyTo: replyingTo || null }, true);
+        } catch (err) {
+          onToast?.(err.message, 'error');
+        } finally {
+          setUploading(false);
+        }
+      };
+      mediaRecorderRef.current = mr;
+      mr.start();
+      setRecording(true);
+      setRecordingSec(0);
+      recordingTimerRef.current = setInterval(() => setRecordingSec((s) => s + 1), 1000);
+    } catch {
+      onToast?.('Microphone permission denied', 'error');
+    }
+  }
+
+  function stopVoiceRecording(cancel = false) {
+    if (recordingTimerRef.current) clearInterval(recordingTimerRef.current);
+    if (cancel) audioChunksRef.current = [];
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.stop();
+    }
+    setRecording(false);
+    setRecordingSec(0);
+  }
+
+  async function handleReactToMessage(messageId, emoji) {
+    setReactPickerMsgId(null);
+    try {
+      const res = await apiFetch(`/api/chat/messages/${messageId}/react`, {
+        method: 'POST',
+        body: JSON.stringify({ emoji }),
+      });
+      setMessages((prev) =>
+        prev.map((m) => (m.id === messageId ? { ...m, reactions: res.reactions || {} } : m))
+      );
+    } catch (err) {
+      onToast?.(err.message, 'error');
     }
   }
 
@@ -798,29 +914,23 @@ export default function MessagesView({
   const disappearingLabel = formatDisappearingLabel(activeConversation?.disappearingSec);
 
   return (
-    <div className="flex flex-col h-[calc(100vh-4rem)] lg:h-screen overflow-hidden">
-      <NotesBar
-        currentUser={currentUser}
-        onReplyDm={(handle) => startConversationWith(handle)}
-        onToast={onToast}
-      />
-
+    <div className="flex flex-col h-[calc(100dvh-7.5rem)] lg:h-screen overflow-hidden">
       <div className="flex flex-1 min-h-0 overflow-hidden">
-        {/* Left Inbox Column */}
+        {/* Left Instagram Inbox Column */}
         <div
-          className={`w-full md:w-[275px] shrink-0 border-r border-slate-200 dark:border-white/10 flex flex-col ${
+          className={`w-full md:w-[290px] shrink-0 border-r border-slate-200 dark:border-white/10 flex flex-col bg-white dark:bg-[#07090E] ${
             activeConvId ? 'hidden md:flex' : 'flex'
           }`}
         >
-          <div className="p-4 border-b border-slate-200 dark:border-white/10 flex items-center justify-between">
-            <div>
-              <h1 className="text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
-                Messages
-                <span className="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+          {/* Instagram Inbox Top Bar */}
+          <div className="px-4 py-3 border-b border-slate-200 dark:border-white/10 flex items-center justify-between">
+            <div className="min-w-0">
+              <h1 className="text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5 truncate">
+                <span className="truncate">@{currentUser.username}</span>
+                <span className="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 shrink-0">
                   E2EE
                 </span>
               </h1>
-              <p className="text-[11px] text-slate-500">Private & group chats</p>
             </div>
             <button
               type="button"
@@ -828,32 +938,81 @@ export default function MessagesView({
                 setShowNewChat(true);
                 setNewChatMode('dm');
               }}
-              className="p-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white transition-colors"
+              className="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-white/10 text-slate-900 dark:text-white transition-colors"
               title="New encrypted chat or group"
               data-testid="new-chat-btn"
             >
-              <MessageSquarePlus className="w-4 h-4" />
+              <SquarePen className="w-5 h-5" />
             </button>
           </div>
 
+          {/* Search Conversations Bar */}
+          <div className="px-3 pt-2.5 pb-1">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={inboxSearch}
+                onChange={(e) => setInboxSearch(e.target.value)}
+                placeholder="Search chats..."
+                className="w-full pl-8 pr-3 py-1.5 rounded-xl bg-slate-100 dark:bg-white/[0.06] text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none"
+                data-testid="inbox-search-input"
+              />
+            </div>
+          </div>
+
+          {/* Instagram Notes Strip */}
+          <NotesBar
+            currentUser={currentUser}
+            onReplyDm={(handle) => startConversationWith(handle)}
+            onToast={onToast}
+          />
+
+          {/* Primary / Unread / Groups Filter Pills */}
+          <div className="px-3 py-2 flex items-center gap-1.5 border-b border-slate-200 dark:border-white/10">
+            {[
+              { id: 'all', label: 'Primary' },
+              { id: 'unread', label: 'Unread' },
+              { id: 'groups', label: 'Groups' },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setInboxFilter(tab.id)}
+                className={`flex-1 py-1.5 rounded-xl text-[11px] font-bold transition-colors ${
+                  inboxFilter === tab.id
+                    ? 'bg-slate-900 text-white dark:bg-white dark:text-black'
+                    : 'bg-slate-100 dark:bg-white/5 text-slate-500 dark:text-slate-300'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Conversations List */}
           <div className="flex-1 overflow-y-auto">
             {loadingConvs ? (
               <div className="p-8 flex justify-center text-slate-400">
                 <Loader2 className="w-5 h-5 animate-spin" />
               </div>
-            ) : conversations.length === 0 ? (
+            ) : filteredConversations.length === 0 ? (
               <div className="p-6 text-center space-y-3">
-                <p className="text-xs text-slate-500">No private chats yet.</p>
-                <button
-                  type="button"
-                  onClick={() => setShowNewChat(true)}
-                  className="px-3 py-1.5 rounded-xl bg-indigo-600 text-white text-xs font-semibold"
-                >
-                  Start a Conversation
-                </button>
+                <p className="text-xs text-slate-500">
+                  {conversations.length === 0 ? 'No messages yet.' : 'No matching conversations.'}
+                </p>
+                {conversations.length === 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowNewChat(true)}
+                    className="px-3.5 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold"
+                  >
+                    Start a Conversation
+                  </button>
+                )}
               </div>
             ) : (
-              conversations.map((conv) => {
+              filteredConversations.map((conv) => {
                 const active = conv.id === activeConvId;
                 const convMuted = Boolean(conv.mySettings?.isMuted);
                 const convTitle = getConversationTitle(conv);
@@ -863,20 +1022,20 @@ export default function MessagesView({
                     key={conv.id}
                     type="button"
                     onClick={() => setActiveConvId(conv.id)}
-                    className={`w-full p-3.5 flex items-center gap-3 border-b border-slate-200/70 dark:border-white/5 text-left transition-colors ${
+                    className={`w-full px-4 py-3 flex items-center gap-3 text-left transition-colors ${
                       active ? 'bg-indigo-600/15' : 'hover:bg-slate-100 dark:hover:bg-white/[0.03]'
                     }`}
                   >
                     <div className="relative shrink-0">
                       {conv.isGroup ? (
-                        <div className="w-11 h-11 rounded-full bg-gradient-to-br from-indigo-500 to-cyan-500 flex items-center justify-center text-white font-bold shadow">
+                        <div className="w-12 h-12 rounded-full bg-gradient-to-br from-indigo-500 to-cyan-500 flex items-center justify-center text-white font-bold shadow">
                           <Users className="w-5 h-5" />
                         </div>
                       ) : (
                         <img
                           src={conv.peer?.avatarUrl}
                           alt={convTitle}
-                          className="w-11 h-11 rounded-full object-cover bg-indigo-500/20"
+                          className="w-12 h-12 rounded-full object-cover bg-indigo-500/20"
                         />
                       )}
                       {!conv.isGroup && (
@@ -885,7 +1044,7 @@ export default function MessagesView({
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-1">
-                        <span className="text-xs font-bold text-slate-900 dark:text-white truncate flex items-center gap-1">
+                        <span className="text-[13px] font-bold text-slate-900 dark:text-white truncate flex items-center gap-1">
                           {convTitle}
                           {!conv.isGroup && conv.peer?.verified && (
                             <BadgeCheck className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
@@ -900,7 +1059,7 @@ export default function MessagesView({
                       </div>
                       <div className="flex items-center justify-between gap-2 mt-0.5">
                         <p
-                          className={`text-[11px] truncate ${
+                          className={`text-xs truncate ${
                             conv.unreadCount > 0 && !convMuted
                               ? 'font-bold text-slate-900 dark:text-white'
                               : 'text-slate-500 dark:text-slate-400'
@@ -910,12 +1069,10 @@ export default function MessagesView({
                         </p>
                         {conv.unreadCount > 0 && (
                           <span
-                            className={`w-5 h-5 rounded-full text-white text-[10px] font-bold flex items-center justify-center shrink-0 ${
-                              convMuted ? 'bg-slate-600' : 'bg-indigo-500'
+                            className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                              convMuted ? 'bg-slate-500' : 'bg-indigo-500'
                             }`}
-                          >
-                            {conv.unreadCount}
-                          </span>
+                          />
                         )}
                       </div>
                     </div>
@@ -926,16 +1083,20 @@ export default function MessagesView({
           </div>
         </div>
 
-        {/* Right Active Chat Thread */}
-        <div className={`flex-1 flex flex-col min-w-0 relative ${!activeConvId ? 'hidden md:flex' : 'flex'}`}>
+        {/* Right Active Chat Thread (Full-screen on mobile < md) */}
+        <div
+          className={`flex-1 flex flex-col min-w-0 bg-white dark:bg-[#07090E] ${
+            !activeConvId ? 'hidden md:flex' : 'fixed inset-0 z-30 md:static flex'
+          }`}
+        >
           {!activeConversation ? (
             <div className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-3">
-              <div className="w-14 h-14 rounded-2xl gemini-gradient flex items-center justify-center text-white shadow-lg">
-                <Lock className="w-7 h-7" />
+              <div className="w-16 h-16 rounded-full border-2 border-white/20 flex items-center justify-center text-white">
+                <Send className="w-7 h-7" />
               </div>
-              <h2 className="text-base font-bold text-slate-900 dark:text-white">Your Private & Group Messages</h2>
+              <h2 className="text-lg font-bold text-slate-900 dark:text-white">Your Messages</h2>
               <p className="text-xs text-slate-500 max-w-xs">
-                End-to-end encrypted 1:1 & group chats with View-Once protection, disappearing messages, themes & privacy controls.
+                Send private end-to-end encrypted messages, voice notes, photos, and View-Once media.
               </p>
               <button
                 type="button"
@@ -946,18 +1107,18 @@ export default function MessagesView({
               </button>
             </div>
           ) : (
-            <div className="flex flex-1 min-h-0 overflow-hidden">
+            <div className="flex flex-1 min-h-0 overflow-hidden relative">
               <div className="flex-1 flex flex-col min-w-0">
                 {/* Thread Header */}
-                <div className="shrink-0 p-3.5 border-b border-slate-200 dark:border-white/10 flex items-center justify-between gap-2 bg-white/90 dark:bg-[#07090E]/90 backdrop-blur-xl">
-                  <div className="flex items-center gap-2.5 min-w-0">
+                <div className="shrink-0 px-3 py-2.5 border-b border-slate-200 dark:border-white/10 flex items-center justify-between gap-2 bg-white/95 dark:bg-[#07090E]/95 backdrop-blur-xl">
+                  <div className="flex items-center gap-2 min-w-0">
                     <button
                       type="button"
                       onClick={() => setActiveConvId(null)}
-                      className="md:hidden p-1.5 rounded-lg text-slate-400 hover:text-white"
+                      className="md:hidden p-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:text-white"
                       aria-label="Back to inbox"
                     >
-                      <ArrowLeft className="w-4 h-4" />
+                      <ArrowLeft className="w-5 h-5" />
                     </button>
                     <button
                       type="button"
@@ -980,13 +1141,13 @@ export default function MessagesView({
                       )}
                       <div className="min-w-0">
                         <div className="text-sm font-bold text-slate-900 dark:text-white truncate flex items-center gap-1">
-                          {getConversationTitle(activeConversation)}
+                          <span className="truncate">{getConversationTitle(activeConversation)}</span>
                           {!activeConversation.isGroup && activeConversation.peer?.verified && (
                             <BadgeCheck className="w-4 h-4 text-cyan-400 shrink-0" />
                           )}
                           {isMuted && <BellOff className="w-3.5 h-3.5 text-slate-400 shrink-0" />}
                           {disappearingLabel && (
-                            <span className="px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[10px] font-bold flex items-center gap-0.5">
+                            <span className="px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[10px] font-bold flex items-center gap-0.5 shrink-0">
                               <Flame className="w-2.5 h-2.5" /> {disappearingLabel}
                             </span>
                           )}
@@ -995,8 +1156,8 @@ export default function MessagesView({
                           {typingUserName
                             ? `${activeConversation.isGroup ? `${typingUserName} is typing...` : 'Typing...'}`
                             : activeConversation.isGroup
-                            ? `${activeConversation.participants?.length || 0} members • E2EE Group`
-                            : `@${activeConversation.peer?.username} • Active`}
+                            ? `${activeConversation.participants?.length || 0} members`
+                            : `@${activeConversation.peer?.username} • Active now`}
                         </div>
                       </div>
                     </button>
@@ -1009,7 +1170,7 @@ export default function MessagesView({
                       className={`p-2 rounded-xl transition-colors ${
                         showSearchInChat
                           ? 'bg-indigo-600/20 text-indigo-300'
-                          : 'bg-white/5 hover:bg-white/10 text-slate-300'
+                          : 'hover:bg-white/10 text-slate-600 dark:text-slate-300'
                       }`}
                       title="Search in conversation"
                       data-testid="search-in-chat-btn"
@@ -1029,8 +1190,8 @@ export default function MessagesView({
                               peer: activeConversation.peer,
                             })
                           }
-                          className="p-2 rounded-xl bg-white/5 hover:bg-emerald-500/20 text-slate-300 hover:text-emerald-300 transition-colors"
-                          title="Start encrypted audio call"
+                          className="p-2 rounded-xl hover:bg-emerald-500/20 text-slate-600 dark:text-slate-300 hover:text-emerald-300 transition-colors"
+                          title="Start audio call"
                           aria-label="Audio call"
                         >
                           <Phone className="w-4 h-4" />
@@ -1045,8 +1206,8 @@ export default function MessagesView({
                               peer: activeConversation.peer,
                             })
                           }
-                          className="p-2 rounded-xl bg-white/5 hover:bg-cyan-500/20 text-slate-300 hover:text-cyan-300 transition-colors"
-                          title="Start encrypted video call"
+                          className="p-2 rounded-xl hover:bg-cyan-500/20 text-slate-600 dark:text-slate-300 hover:text-cyan-300 transition-colors"
+                          title="Start video call"
                           aria-label="Video call"
                         >
                           <Video className="w-4 h-4" />
@@ -1056,23 +1217,13 @@ export default function MessagesView({
 
                     <button
                       type="button"
-                      onClick={() => setShowSafetyInfo((v) => !v)}
-                      className="hidden sm:flex px-2 py-1.5 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-400 text-[11px] font-semibold items-center gap-1 shrink-0"
-                      title="View E2EE key verification"
-                    >
-                      <ShieldCheck className="w-3.5 h-3.5" />
-                      E2EE
-                    </button>
-
-                    <button
-                      type="button"
                       onClick={() => setShowChatInfo((v) => !v)}
                       className={`p-2 rounded-xl transition-colors ${
                         showChatInfo
                           ? 'bg-indigo-600 text-white'
-                          : 'bg-white/5 hover:bg-white/10 text-slate-300'
+                          : 'hover:bg-white/10 text-slate-600 dark:text-slate-300'
                       }`}
-                      title="Chat settings, themes, disappearing messages & privacy"
+                      title="Chat details, themes & privacy"
                       data-testid="chat-info-btn"
                     >
                       <Info className="w-4 h-4" />
@@ -1088,7 +1239,7 @@ export default function MessagesView({
                       type="text"
                       value={chatSearchQuery}
                       onChange={(e) => setChatSearchQuery(e.target.value)}
-                      placeholder="Search decrypted messages in this chat..."
+                      placeholder="Search decrypted messages..."
                       autoFocus
                       className="flex-1 bg-transparent text-xs text-white placeholder-slate-500 focus:outline-none"
                       data-testid="chat-search-input"
@@ -1103,7 +1254,6 @@ export default function MessagesView({
                       disabled={searchMatches.length === 0}
                       onClick={() => setSearchMatchIdx((i) => (i - 1 + searchMatches.length) % searchMatches.length)}
                       className="p-1 text-slate-400 hover:text-white disabled:opacity-30"
-                      title="Previous match"
                     >
                       <ChevronUp className="w-3.5 h-3.5" />
                     </button>
@@ -1112,7 +1262,6 @@ export default function MessagesView({
                       disabled={searchMatches.length === 0}
                       onClick={() => setSearchMatchIdx((i) => (i + 1) % searchMatches.length)}
                       className="p-1 text-slate-400 hover:text-white disabled:opacity-30"
-                      title="Next match"
                     >
                       <ChevronDown className="w-3.5 h-3.5" />
                     </button>
@@ -1139,11 +1288,6 @@ export default function MessagesView({
                         <X className="w-3.5 h-3.5" />
                       </button>
                     </div>
-                    <p className="text-[11px] text-slate-300">
-                      {activeConversation.isGroup
-                        ? 'Each group message is encrypted client-side with a dedicated key envelope per member.'
-                        : 'Messages are encrypted on your device before leaving the browser. The server stores only ciphertext and random IVs.'}
-                    </p>
                     {!activeConversation.isGroup && (
                       <p className="text-[11px] font-mono text-cyan-300">
                         Safety Fingerprint: {safetyFingerprint || 'Generating...'}
@@ -1153,14 +1297,19 @@ export default function MessagesView({
                 )}
 
                 {/* Messages Feed */}
-                <div className={`flex-1 overflow-y-auto p-4 space-y-3 transition-colors ${activeTheme.threadBg}`}>
+                <div
+                  className={`flex-1 overflow-y-auto px-3 sm:px-4 py-4 space-y-3 transition-colors ${activeTheme.threadBg}`}
+                  onClick={() => reactPickerMsgId && setReactPickerMsgId(null)}
+                >
                   <div className="text-center py-2">
-                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/5 border border-white/10 text-[10px] text-slate-400">
+                    <button
+                      type="button"
+                      onClick={() => setShowSafetyInfo((v) => !v)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/5 border border-white/10 text-[10px] text-slate-400 hover:text-white"
+                    >
                       <Lock className="w-3 h-3 text-emerald-400" />
-                      {activeConversation.isGroup
-                        ? 'Group messages are end-to-end encrypted for all members'
-                        : 'Messages in this chat are end-to-end encrypted'}
-                    </span>
+                      End-to-end encrypted • Tap to verify
+                    </button>
                   </div>
 
                   {loadingMsgs ? (
@@ -1178,6 +1327,10 @@ export default function MessagesView({
                       const senderParticipant = activeConversation.participants?.find(
                         (p) => Number(p.id) === Number(m.senderId)
                       );
+                      const senderLabel = isMine
+                        ? currentUser.displayName
+                        : senderParticipant?.displayName || activeConversation.peer?.displayName || 'User';
+                      const groupedReactions = groupReactions(m.reactions);
 
                       return (
                         <div
@@ -1189,69 +1342,161 @@ export default function MessagesView({
                         >
                           {activeConversation.isGroup && !isMine && (
                             <span className="text-[10px] font-semibold text-slate-400 mb-0.5 px-1">
-                              {senderParticipant?.displayName || `@${senderParticipant?.username || 'member'}`}
+                              {senderLabel}
                             </span>
                           )}
 
-                          <div className={`group flex items-end gap-1.5 max-w-[82%] ${isMine ? 'flex-row-reverse' : 'flex-row'}`}>
+                          {/* Quoted Reply Banner */}
+                          {m.decrypted?.replyTo && (
+                            <div className={`mb-1 px-2.5 py-1 rounded-xl bg-white/5 border-l-2 border-indigo-400 text-[11px] text-slate-400 max-w-[75%] truncate`}>
+                              <span className="font-semibold text-slate-300">{m.decrypted.replyTo.senderName}: </span>
+                              {m.decrypted.replyTo.preview}
+                            </div>
+                          )}
+
+                          <div
+                            className={`group relative flex items-center gap-1 max-w-[85%] sm:max-w-[75%] ${
+                              isMine ? 'flex-row-reverse' : 'flex-row'
+                            }`}
+                          >
                             {m.isViewOnce ? (
                               m.viewOnceOpened || m.decrypted?.viewOnceOpened ? (
-                                <div className="rounded-2xl px-3.5 py-2.5 text-xs bg-white/5 border border-white/10 text-slate-400 flex items-center gap-2 select-none">
+                                <div className="rounded-3xl px-4 py-2.5 text-xs bg-white/5 border border-white/10 text-slate-400 flex items-center gap-2 select-none">
                                   <Bomb className="w-3.5 h-3.5 text-slate-500" />
                                   <span>{isMine ? 'Viewed & destroyed' : 'Opened'}</span>
                                 </div>
                               ) : isMine ? (
-                                <div className="rounded-2xl px-3.5 py-2.5 text-xs bg-amber-500/15 border border-amber-500/30 text-amber-200 flex items-center gap-2 select-none">
+                                <div className="rounded-3xl px-4 py-2.5 text-xs bg-amber-500/15 border border-amber-500/30 text-amber-200 flex items-center gap-2 select-none">
                                   <Bomb className="w-3.5 h-3.5 text-amber-400" />
-                                  <span>View-once sent (protected)</span>
+                                  <span>View-once sent</span>
                                 </div>
                               ) : (
                                 <button
                                   type="button"
                                   onClick={() => handleOpenViewOnce(m)}
-                                  className="rounded-2xl px-4 py-2.5 text-xs font-bold bg-gradient-to-r from-amber-500 via-rose-500 to-indigo-600 text-white shadow-lg flex items-center gap-2 hover:brightness-110 transition-all"
+                                  className="rounded-3xl px-4 py-2.5 text-xs font-bold bg-gradient-to-r from-amber-500 via-rose-500 to-indigo-600 text-white shadow-lg flex items-center gap-2 hover:brightness-110 transition-all"
                                   data-testid={`open-view-once-${m.id}`}
                                 >
                                   <Eye className="w-4 h-4" />
-                                  <span>Tap to view once (Protected)</span>
+                                  <span>View photo / message</span>
                                 </button>
                               )
                             ) : (
                               <div
-                                className={`rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed break-words transition-all ${
+                                onDoubleClick={() => handleReactToMessage(m.id, '❤️')}
+                                className={`rounded-3xl px-4 py-2.5 text-sm leading-relaxed break-words cursor-pointer select-text transition-all ${
                                   isMine
-                                    ? `${activeTheme.myBubble} rounded-br-md`
-                                    : 'bg-slate-100 dark:bg-[#131924] text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-white/10 rounded-bl-md'
+                                    ? `${activeTheme.myBubble}`
+                                    : 'bg-slate-100 dark:bg-[#191F2C] text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-white/10'
                                 } ${isHighlightedMatch ? 'ring-2 ring-amber-400 ring-offset-2 ring-offset-[#07090E]' : ''}`}
                               >
                                 {m.decrypted?.mediaUrl && (
                                   <img
-                                    src={m.decrypted.mediaUrl}
+                                    src={resolveApiUrl(m.decrypted.mediaUrl)}
                                     alt="Encrypted attachment"
-                                    className="rounded-xl max-h-56 object-cover mb-2"
+                                    className="rounded-2xl max-h-60 object-cover mb-1.5"
                                   />
                                 )}
-                                {m.decrypted?.text && <p className="whitespace-pre-wrap">{m.decrypted.text}</p>}
+                                {m.decrypted?.audioUrl && (
+                                  <audio
+                                    controls
+                                    src={resolveApiUrl(m.decrypted.audioUrl)}
+                                    className="h-8 max-w-[210px]"
+                                  />
+                                )}
+                                {m.decrypted?.text && (
+                                  <p className={`whitespace-pre-wrap ${m.decrypted.text === '❤️' ? 'text-3xl leading-none py-1' : ''}`}>
+                                    {m.decrypted.text}
+                                  </p>
+                                )}
                               </div>
                             )}
 
-                            {isMine && (
-                              <button
-                                type="button"
-                                onClick={() => handleUnsend(m.id)}
-                                className="opacity-0 group-hover:opacity-100 p-1 text-slate-500 hover:text-rose-400 transition-opacity"
-                                title="Unsend message"
+                            {/* Instagram Hover / Tap Quick Actions */}
+                            {!m.isViewOnce && (
+                              <div className="flex items-center gap-0.5 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setReactPickerMsgId((id) => (id === m.id ? null : m.id));
+                                  }}
+                                  className="p-1 text-slate-400 hover:text-white"
+                                  title="React"
+                                  data-testid={`react-btn-${m.id}`}
+                                >
+                                  <Smile className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setReplyingTo({
+                                      id: m.id,
+                                      senderName: senderLabel,
+                                      preview: m.decrypted?.text || (m.decrypted?.audioUrl ? 'Voice message' : 'Photo'),
+                                    })
+                                  }
+                                  className="p-1 text-slate-400 hover:text-white"
+                                  title="Reply"
+                                >
+                                  <Reply className="w-3.5 h-3.5" />
+                                </button>
+                                {isMine && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleUnsend(m.id)}
+                                    className="p-1 text-slate-400 hover:text-rose-400"
+                                    title="Unsend"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            )}
+
+                            {reactPickerMsgId === m.id && (
+                              <div
+                                onClick={(e) => e.stopPropagation()}
+                                className={`absolute -top-10 z-20 px-2 py-1 rounded-full bg-[#151B28] border border-white/15 shadow-xl flex items-center gap-1 ${
+                                  isMine ? 'right-0' : 'left-0'
+                                }`}
                               >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
+                                {QUICK_REACTIONS.map((em) => (
+                                  <button
+                                    key={em}
+                                    type="button"
+                                    onClick={() => handleReactToMessage(m.id, em)}
+                                    className="text-base hover:scale-125 transition-transform px-0.5"
+                                  >
+                                    {em}
+                                  </button>
+                                ))}
+                              </div>
                             )}
                           </div>
+
+                          {/* Reaction Badges */}
+                          {groupedReactions.length > 0 && (
+                            <div className="flex items-center gap-1 -mt-1.5 px-2 z-10">
+                              {groupedReactions.map(([emoji, count]) => (
+                                <button
+                                  key={emoji}
+                                  type="button"
+                                  onClick={() => handleReactToMessage(m.id, emoji)}
+                                  className="px-1.5 py-0.5 rounded-full bg-[#161C29] border border-white/15 text-[11px] text-white shadow flex items-center gap-0.5"
+                                >
+                                  <span>{emoji}</span>
+                                  {count > 1 && <span className="text-[10px] text-slate-300">{count}</span>}
+                                </button>
+                              ))}
+                            </div>
+                          )}
 
                           <div className="mt-1 px-1 flex items-center gap-1.5 text-[10px] text-slate-500">
                             <span>{timeAgo(m.createdAt)}</span>
                             {m.expiresAt && (
                               <span className="text-amber-400 flex items-center gap-0.5" title="Disappearing message">
-                                <Flame className="w-2.5 h-2.5" /> Disappearing
+                                <Flame className="w-2.5 h-2.5" />
                               </span>
                             )}
                             {isLastMine && (
@@ -1275,7 +1520,7 @@ export default function MessagesView({
 
                   {typingUserName && (
                     <div className="flex items-start">
-                      <div className="px-3.5 py-2.5 rounded-2xl bg-slate-100 dark:bg-[#131924] border border-white/10 flex items-center gap-1.5">
+                      <div className="px-4 py-2.5 rounded-3xl bg-slate-100 dark:bg-[#191F2C] border border-white/10 flex items-center gap-1.5">
                         <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-bounce" />
                         <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-bounce [animation-delay:120ms]" />
                         <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-bounce [animation-delay:240ms]" />
@@ -1288,14 +1533,32 @@ export default function MessagesView({
                   <div ref={bottomRef} />
                 </div>
 
-                {/* Composer */}
+                {/* Instagram Pill Composer */}
                 <form
                   onSubmit={handleSend}
-                  className="shrink-0 p-3 border-t border-slate-200 dark:border-white/10 bg-white/90 dark:bg-[#0D1119]/90 space-y-2"
+                  className="shrink-0 p-2.5 sm:p-3 border-t border-slate-200 dark:border-white/10 bg-white/95 dark:bg-[#07090E]/95 space-y-2 pb-[max(0.625rem,env(safe-area-inset-bottom))]"
                 >
+                  {replyingTo && (
+                    <div className="flex items-center justify-between px-3 py-1.5 rounded-xl bg-white/5 border-l-2 border-indigo-400 text-xs">
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-bold text-indigo-300">
+                          Replying to {replyingTo.senderName}
+                        </div>
+                        <div className="text-[11px] text-slate-400 truncate">{replyingTo.preview}</div>
+                      </div>
+                      <button type="button" onClick={() => setReplyingTo(null)} className="text-slate-400 hover:text-white p-1">
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
+
                   {mediaUrl && (
                     <div className="relative inline-block">
-                      <img src={mediaUrl} alt="Preview" className="h-20 rounded-xl border border-white/10 object-cover" />
+                      <img
+                        src={resolveApiUrl(mediaUrl)}
+                        alt="Preview"
+                        className="h-20 rounded-xl border border-white/10 object-cover"
+                      />
                       <button
                         type="button"
                         onClick={() => setMediaUrl('')}
@@ -1306,90 +1569,129 @@ export default function MessagesView({
                     </div>
                   )}
 
-                  <div className="flex items-center gap-1.5">
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      accept="image/*"
-                      onChange={handleImagePick}
-                      className="hidden"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => fileInputRef.current?.click()}
-                      disabled={uploading}
-                      className="p-2 rounded-xl text-slate-400 hover:text-cyan-400 hover:bg-white/5"
-                      title="Send encrypted image"
-                    >
-                      {uploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <ImagePlus className="w-4 h-4" />}
-                    </button>
+                  {recording ? (
+                    <div className="flex items-center justify-between px-4 py-2 rounded-full bg-rose-500/15 border border-rose-500/40 text-xs">
+                      <span className="text-rose-300 font-bold flex items-center gap-2">
+                        <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse" />
+                        Recording voice message ({recordingSec}s)
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => stopVoiceRecording(true)}
+                          className="px-2.5 py-1 rounded-full bg-white/10 text-slate-300 font-semibold"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => stopVoiceRecording(false)}
+                          className="px-3 py-1 rounded-full bg-rose-600 text-white font-bold flex items-center gap-1"
+                        >
+                          <Square className="w-3 h-3 fill-white" /> Send
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-100 dark:bg-[#131824] border border-slate-200 dark:border-white/10">
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept="image/*"
+                        onChange={handleImagePick}
+                        className="hidden"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        disabled={uploading}
+                        className="p-2 rounded-full text-slate-500 dark:text-slate-300 hover:text-cyan-400"
+                        title="Send photo"
+                      >
+                        {uploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <ImagePlus className="w-4 h-4" />}
+                      </button>
 
-                    <button
-                      type="button"
-                      onClick={() => setViewOnce((v) => !v)}
-                      className={`px-2 py-1.5 rounded-xl text-[11px] font-bold flex items-center gap-1 transition-colors border ${
-                        viewOnce
-                          ? 'bg-amber-500/20 border-amber-400 text-amber-300'
-                          : 'border-white/10 text-slate-400 hover:text-white hover:bg-white/5'
-                      }`}
-                      title="Toggle View-Once protected message"
-                      data-testid="view-once-toggle"
-                    >
-                      <Bomb className="w-3.5 h-3.5" />
-                      <span className="hidden sm:inline">1x</span>
-                    </button>
+                      <button
+                        type="button"
+                        onClick={startVoiceRecording}
+                        className="p-2 rounded-full text-slate-500 dark:text-slate-300 hover:text-rose-400"
+                        title="Record voice message"
+                      >
+                        <Mic className="w-4 h-4" />
+                      </button>
 
-                    <button
-                      type="button"
-                      onClick={handleGeminiSmartDraft}
-                      disabled={suggestingReply}
-                      className="p-2 rounded-xl text-cyan-400 hover:bg-cyan-500/10"
-                      title="Opt-in: Suggest a quick reply with Gemini"
-                    >
-                      {suggestingReply ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => setViewOnce((v) => !v)}
+                        className={`px-2 py-1 rounded-full text-[11px] font-bold flex items-center gap-1 transition-colors ${
+                          viewOnce
+                            ? 'bg-amber-500/25 text-amber-300'
+                            : 'text-slate-500 dark:text-slate-400 hover:text-white'
+                        }`}
+                        title="View-Once protected message"
+                        data-testid="view-once-toggle"
+                      >
+                        <Bomb className="w-3.5 h-3.5" />
+                        <span>1x</span>
+                      </button>
 
-                    <input
-                      type="text"
-                      value={text}
-                      onChange={(e) => handleTextChange(e.target.value)}
-                      placeholder={
-                        viewOnce
-                          ? 'Write protected View-Once message...'
-                          : activeConversation.isGroup
-                          ? `Encrypted message to ${activeConversation.groupName}...`
-                          : `Encrypted message to @${activeConversation.peer?.username}...`
-                      }
-                      className="flex-1 px-3.5 py-2.5 rounded-2xl bg-slate-100 dark:bg-[#07090E] border border-slate-200 dark:border-white/10 text-sm text-slate-900 dark:text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
-                    />
+                      <button
+                        type="button"
+                        onClick={handleGeminiSmartDraft}
+                        disabled={suggestingReply}
+                        className="p-1.5 rounded-full text-cyan-400 hover:bg-cyan-500/10"
+                        title="Suggest quick reply"
+                      >
+                        {suggestingReply ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+                      </button>
 
-                    <button
-                      type="submit"
-                      disabled={sending || (!text.trim() && !mediaUrl)}
-                      className="p-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white"
-                      aria-label="Send encrypted message"
-                    >
-                      {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-                    </button>
-                  </div>
+                      <input
+                        type="text"
+                        value={text}
+                        onChange={(e) => handleTextChange(e.target.value)}
+                        placeholder={viewOnce ? 'View-once message...' : 'Message...'}
+                        className="flex-1 min-w-0 py-2 px-1 bg-transparent text-sm text-slate-900 dark:text-white placeholder-slate-500 focus:outline-none"
+                      />
+
+                      {text.trim() || mediaUrl ? (
+                        <button
+                          type="submit"
+                          disabled={sending}
+                          className="px-3 py-1.5 rounded-full bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shrink-0"
+                          aria-label="Send encrypted message"
+                        >
+                          {sending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Send'}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => sendPayload({ text: '❤️', mediaUrl: '', replyTo: null }, false)}
+                          className="p-2 rounded-full text-rose-500 hover:scale-110 transition-transform shrink-0"
+                          title="Send heart"
+                          data-testid="quick-heart-btn"
+                        >
+                          <Heart className="w-5 h-5 fill-rose-500" />
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </form>
               </div>
 
-              {/* Chat Info & Privacy Settings Drawer */}
+              {/* Chat Info & Privacy Settings Drawer (Full-screen on mobile < md, side panel on desktop) */}
               {showChatInfo && (
-                <div className="w-72 shrink-0 border-l border-white/10 bg-[#0B0F17] flex flex-col overflow-y-auto p-4 space-y-5">
+                <div className="fixed inset-0 z-40 md:static md:w-72 shrink-0 border-l border-white/10 bg-[#0B0F17] flex flex-col overflow-y-auto p-4 space-y-5">
                   <div className="flex items-center justify-between">
                     <h2 className="text-xs font-extrabold uppercase tracking-wider text-slate-300">Chat Details</h2>
                     <button
                       type="button"
                       onClick={() => setShowChatInfo(false)}
-                      className="text-slate-400 hover:text-white"
+                      className="text-slate-400 hover:text-white p-1"
                     >
-                      <X className="w-4 h-4" />
+                      <X className="w-5 h-5" />
                     </button>
                   </div>
 
-                  {/* Group Rename */}
                   {activeConversation.isGroup && (
                     <div className="space-y-2">
                       <label className="text-[11px] font-bold text-slate-400">Group Name</label>
@@ -1411,7 +1713,6 @@ export default function MessagesView({
                     </div>
                   )}
 
-                  {/* Mute Chat */}
                   <button
                     type="button"
                     onClick={() => updateChatSettings({ isMuted: !isMuted })}
@@ -1434,10 +1735,9 @@ export default function MessagesView({
                     </span>
                   </button>
 
-                  {/* Chat Themes */}
                   <div className="space-y-2">
                     <div className="flex items-center gap-1.5 text-xs font-bold text-white">
-                      <Palette className="w-3.5 h-3.5 text-indigo-400" /> Chat Theme
+                      <Palette className="w-3.5 h-3.5 text-indigo-400" /> Theme
                     </div>
                     <div className="grid grid-cols-3 gap-2">
                       {Object.entries(CHAT_THEMES).map(([key, th]) => {
@@ -1460,7 +1760,6 @@ export default function MessagesView({
                     </div>
                   </div>
 
-                  {/* Disappearing Messages */}
                   <div className="space-y-2">
                     <div className="flex items-center gap-1.5 text-xs font-bold text-white">
                       <Flame className="w-3.5 h-3.5 text-amber-400" /> Disappearing Messages
@@ -1479,10 +1778,9 @@ export default function MessagesView({
                     </select>
                   </div>
 
-                  {/* Individual Chat Privacy Controls */}
                   <div className="space-y-3 p-3 rounded-xl bg-white/[0.02] border border-white/10">
                     <div className="text-xs font-bold text-white flex items-center gap-1.5">
-                      <Lock className="w-3.5 h-3.5 text-emerald-400" /> Chat Privacy (This Chat)
+                      <Lock className="w-3.5 h-3.5 text-emerald-400" /> Privacy &amp; Safety
                     </div>
 
                     <div className="space-y-1">
@@ -1536,7 +1834,6 @@ export default function MessagesView({
                     </div>
                   </div>
 
-                  {/* Group Members */}
                   {activeConversation.isGroup && (
                     <div className="space-y-2.5">
                       <div className="text-xs font-bold text-white flex items-center gap-1.5">
@@ -1618,7 +1915,7 @@ export default function MessagesView({
             <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between bg-amber-500/10">
               <div className="flex items-center gap-2 text-amber-300 text-xs font-bold">
                 <ShieldAlert className="w-4 h-4" />
-                Protected View-Once • Screenshot & Copy Disabled
+                Protected View-Once • Screenshot &amp; Copy Disabled
               </div>
               <button
                 type="button"
@@ -1630,7 +1927,6 @@ export default function MessagesView({
             </div>
 
             <div className="relative p-6 min-h-[260px] flex flex-col items-center justify-center text-center overflow-hidden">
-              {/* Diagonal Anti-Capture Watermark */}
               <div
                 aria-hidden="true"
                 className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-10 opacity-15 -rotate-12 select-none"
@@ -1646,7 +1942,7 @@ export default function MessagesView({
               <div className={`transition-all duration-150 ${captureBlurred ? 'blur-2xl opacity-20' : ''}`}>
                 {viewingOnceMsg.decryptedCopy?.mediaUrl && (
                   <img
-                    src={viewingOnceMsg.decryptedCopy.mediaUrl}
+                    src={resolveApiUrl(viewingOnceMsg.decryptedCopy.mediaUrl)}
                     alt="Protected View-Once"
                     draggable={false}
                     className="pointer-events-none max-h-72 rounded-xl object-contain mx-auto mb-3"
@@ -1662,9 +1958,7 @@ export default function MessagesView({
               {captureBlurred && (
                 <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/70 p-4 space-y-2">
                   <Lock className="w-7 h-7 text-amber-400" />
-                  <p className="text-xs font-bold text-amber-200">
-                    Screen Capture Protection Active
-                  </p>
+                  <p className="text-xs font-bold text-amber-200">Screen Capture Protection Active</p>
                   <button
                     type="button"
                     onClick={() => setCaptureBlurred(false)}
@@ -1688,7 +1982,7 @@ export default function MessagesView({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
           <div className="w-full max-w-md rounded-2xl bg-[#0D1119] border border-white/10 overflow-hidden shadow-2xl">
             <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between">
-              <h2 className="text-sm font-bold text-white">New Encrypted Chat</h2>
+              <h2 className="text-sm font-bold text-white">New Message</h2>
               <button type="button" onClick={() => setShowNewChat(false)} className="text-slate-400 hover:text-white">
                 <X className="w-4 h-4" />
               </button>
@@ -1723,7 +2017,7 @@ export default function MessagesView({
                     type="text"
                     value={groupNameInput}
                     onChange={(e) => setGroupNameInput(e.target.value)}
-                    placeholder="Group name (e.g. Builders Squad)..."
+                    placeholder="Group name..."
                     className="w-full px-3 py-2 rounded-xl bg-[#07090E] border border-white/10 text-xs text-white focus:outline-none focus:border-indigo-500"
                     data-testid="group-name-input"
                   />
@@ -1750,7 +2044,7 @@ export default function MessagesView({
                   type="text"
                   value={peopleSearch}
                   onChange={(e) => setPeopleSearch(e.target.value)}
-                  placeholder="Search people by name or @username..."
+                  placeholder="Search people..."
                   className="w-full pl-9 pr-3 py-2 rounded-xl bg-[#07090E] border border-white/10 text-xs text-white focus:outline-none focus:border-indigo-500"
                 />
               </div>

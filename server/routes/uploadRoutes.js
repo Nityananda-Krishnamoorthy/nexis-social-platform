@@ -14,7 +14,7 @@ const storage = multer.diskStorage({
   destination: (_req, _file, cb) => cb(null, UPLOADS_DIR),
   filename: (_req, file, cb) => {
     const ext = path.extname(file.originalname || '').toLowerCase() || '.png';
-    const allowed = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.mp4', '.webm', '.mov'];
+    const allowed = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.mp4', '.webm', '.mov', '.m4a', '.ogg', '.mp3', '.wav'];
     const safeExt = allowed.includes(ext) ? ext : '.png';
     cb(null, `${Date.now()}-${crypto.randomUUID().slice(0, 8)}${safeExt}`);
   },
@@ -24,10 +24,10 @@ const upload = multer({
   storage,
   limits: { fileSize: 25 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
-    if (file.mimetype.startsWith('image/') || file.mimetype.startsWith('video/')) {
+    if (file.mimetype.startsWith('image/') || file.mimetype.startsWith('video/') || file.mimetype.startsWith('audio/')) {
       cb(null, true);
     } else {
-      cb(new Error('Only image and video uploads are allowed'));
+      cb(new Error('Only image, video, and audio uploads are allowed'));
     }
   },
 });
