@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Lock, UserPlus, X } from 'lucide-react';
 import { apiFetch } from '../api/client';
 
-export default function AuthModal({ isOpen, onClose, onSuccess }) {
+export default function AuthModal({ isOpen, onClose, onSuccess, embedded = false }) {
   const [mode, setMode] = useState('login');
   const [identifier, setIdentifier] = useState('');
   const [username, setUsername] = useState('');
@@ -13,7 +13,7 @@ export default function AuthModal({ isOpen, onClose, onSuccess }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  if (!isOpen) return null;
+  if (!embedded && !isOpen) return null;
 
   async function handleSubmit(e) {
     e.preventDefault();
@@ -38,21 +38,21 @@ export default function AuthModal({ isOpen, onClose, onSuccess }) {
     }
   }
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
-      <div className="w-full max-w-md rounded-2xl bg-[#0D1119] border border-white/10 shadow-2xl overflow-hidden">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-white/10">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl gemini-gradient flex items-center justify-center text-white font-extrabold text-sm">
-              N
-            </div>
-            <div>
-              <h2 className="text-base font-bold text-white">
-                {mode === 'login' ? 'Sign in to NEXIS' : 'Join NEXIS'}
-              </h2>
-              <p className="text-xs text-slate-400">Encrypted session authentication</p>
-            </div>
+  const card = (
+    <div className="w-full max-w-md rounded-2xl bg-[#0D1119] border border-white/10 shadow-2xl overflow-hidden">
+      <div className="flex items-center justify-between px-6 py-4 border-b border-white/10">
+        <div className="flex items-center gap-2.5">
+          <div className="w-8 h-8 rounded-xl gemini-gradient flex items-center justify-center text-white font-extrabold text-sm">
+            N
           </div>
+          <div>
+            <h2 className="text-base font-bold text-white">
+              {mode === 'login' ? 'Sign in to NEXIS' : 'Join NEXIS'}
+            </h2>
+            <p className="text-xs text-slate-400">Encrypted session authentication</p>
+          </div>
+        </div>
+        {!embedded && (
           <button
             type="button"
             onClick={onClose}
@@ -61,7 +61,8 @@ export default function AuthModal({ isOpen, onClose, onSuccess }) {
           >
             <X className="w-4 h-4" />
           </button>
-        </div>
+        )}
+      </div>
 
         <div className="p-6 space-y-5">
           <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-white/5 border border-white/5">
@@ -190,6 +191,13 @@ export default function AuthModal({ isOpen, onClose, onSuccess }) {
           </form>
         </div>
       </div>
+  );
+
+  if (embedded) return card;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+      {card}
     </div>
   );
 }

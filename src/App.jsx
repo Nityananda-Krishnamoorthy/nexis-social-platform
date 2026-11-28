@@ -132,8 +132,9 @@ export default function App() {
       .catch(() => {});
   }, [user?.id]);
 
-  // Real-time SSE connection
+  // Real-time SSE connection (only when authenticated)
   useEffect(() => {
+    if (!user?.id) return undefined;
     const es = new EventSource(resolveApiUrl('/api/events'), { withCredentials: true });
     es.addEventListener('new_post', (evt) => {
       try {
@@ -233,9 +234,9 @@ export default function App() {
     stopGlobalMusic();
   }, [activeNav]);
 
-  // Load feed posts when filters change
+  // Load feed posts when filters change (only when authenticated)
   const loadFeed = useCallback(async () => {
-    if (!['home', 'explore', 'bookmarks'].includes(activeNav)) return;
+    if (!user || !['home', 'explore', 'bookmarks'].includes(activeNav)) return;
     setLoadingPosts(true);
     try {
       const params = new URLSearchParams();
@@ -329,6 +330,46 @@ export default function App() {
     { id: 'settings', label: 'Settings', icon: Settings },
   ];
 
+  if (!authChecked) {
+    return (
+      <div className="min-h-screen bg-[#07090E] text-white flex flex-col items-center justify-center gap-3">
+        <div className="w-11 h-11 rounded-2xl gemini-gradient flex items-center justify-center text-white font-black text-lg shadow-lg shadow-indigo-500/25">
+          N
+        </div>
+        <Loader2 className="w-5 h-5 animate-spin text-indigo-400" />
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <div className="min-h-screen bg-[#07090E] text-slate-100 flex flex-col items-center justify-center p-4 relative overflow-hidden">
+        <div className="pointer-events-none absolute -top-40 left-1/2 -translate-x-1/2 w-[540px] h-[540px] rounded-full bg-indigo-600/15 blur-3xl" />
+        <div className="relative z-10 w-full max-w-md space-y-5">
+          <div className="text-center space-y-1.5">
+            <div className="w-12 h-12 rounded-2xl gemini-gradient flex items-center justify-center text-white font-black text-xl mx-auto shadow-lg shadow-indigo-500/30">
+              N
+            </div>
+            <h1 className="text-2xl font-extrabold tracking-tight text-white">NEXIS</h1>
+            <p className="text-xs text-slate-400">
+              Sign in or create an account to access your feed, stories, and encrypted messages.
+            </p>
+          </div>
+          <AuthModal
+            embedded
+            isOpen
+            onClose={() => {}}
+            onSuccess={(loggedInUser) => {
+              setUser(loggedInUser);
+              setActiveNav('home');
+              showToast(`Welcome back, ${loggedInUser.displayName}!`);
+            }}
+          />
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-white text-slate-900 dark:bg-[#07090E] dark:text-slate-100 transition-colors">
       <div className="max-w-7xl mx-auto flex justify-center">
@@ -371,7 +412,7 @@ export default function App() {
                         return;
                       }
                       if (item.id === 'profile') {
-                        setProfileHandle(user?.username || 'nityananda');
+                        setProfileHandle(user?.username || '');
                       }
                       if (item.id !== 'explore') {
                         setActiveTag('');
