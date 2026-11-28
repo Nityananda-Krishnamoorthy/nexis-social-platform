@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { requireAuth } from '../auth.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-export const UPLOADS_DIR = path.join(__dirname, '..', 'uploads');
+export const UPLOADS_DIR = process.env.NEXIS_UPLOADS_DIR || path.join(__dirname, '..', 'uploads');
 fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 
 const storage = multer.diskStorage({

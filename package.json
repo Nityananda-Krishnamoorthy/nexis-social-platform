@@ -3,6 +3,9 @@
   "version": "2.0.0",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
   "description": "NEXIS - Full-featured Social Media Platform powered by JWT Auth, Algorithmic Feeds, Rich Media, Privacy Controls, and Google Gemini AI",
   "scripts": {
     "dev": "concurrently -n API,WEB -c cyan,magenta \"node --watch server/index.js\" \"vite\"",

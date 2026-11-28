@@ -54,8 +54,10 @@ export function createApp({
   }
 
   const app = express();
+  app.set('trust proxy', 1);
   app.locals.seedPromise = seedPromise;
   const clientOrigin = process.env.CLIENT_URL || 'http://localhost:5173';
+  const renderOrigin = process.env.RENDER_EXTERNAL_URL || '';
 
   app.use(
     cors({
@@ -63,6 +65,8 @@ export function createApp({
         if (
           !origin ||
           origin === clientOrigin ||
+          (renderOrigin && origin === renderOrigin) ||
+          origin.endsWith('.onrender.com') ||
           origin.startsWith('http://localhost') ||
           origin.startsWith('https://localhost') ||
           origin.startsWith('capacitor://localhost') ||
